@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  core-tests:
+    name: core-tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run PoltergeistCore tests
+        run: swift test --package-path Packages/PoltergeistCore
+
+  app-build:
+    name: app-build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build for iOS Simulator
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Poltergeist.xcodeproj \
+            -scheme Poltergeist \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log | tail -n 100
+      - name: Show errors
+        if: failure()
+        run: |
+          grep -E "error:|warning: unable|fatal error" build.log | sort -u | head -n 100 || true
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: build.log

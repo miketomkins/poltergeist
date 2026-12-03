@@ -1,0 +1,781 @@
+import Foundation
+import CoreGraphics
+import UIKit
+import Observation
+import PoltergeistCore
+import RoyalVNCKit
+
+/// Mouse buttons understood by `RemoteSession`. Kept separate from the engine's own
+/// type so nothing outside this folder needs to import RoyalVNCKit.
+enum PointerButton: Sendable {
+    case left
+    case middle
+    case right
+}
+
+/// A request for the user to type credentials, shown by `CredentialPrompt`.
+struct CredentialRequest: Identifiable, Equatable {
+    let id = UUID()
+    let requiresUsername: Bool
+    let suggestedUsername: String
+    let errorMessage: String?
+}
+
+/// Wraps one RoyalVNCKit connection (and its reconnect attempts) for a saved screen.
+/// Every engine callback is hopped onto the main actor before it touches this object.
+@MainActor
+@Observable
+final class RemoteSession {
+    enum State: Equatable {
+        case idle
+        case connecting
+        case authenticating
+        case connected
+        case failed(String)
+        case disconnected
+    }
+
+    // MARK: Observed state
+
+    let screen: SavedScreen
+    private(set) var state: State = .idle
+    /// Framebuffer size in remote pixels; zero until the server has sent it.
+    private(set) var framebufferSize: CGSize = .zero
+    /// Last pointer position sent to the server, in framebuffer pixels.
+    private(set) var cursorPosition: CGPoint = .zero
+    /// Pending credential prompt, if the engine is waiting for the user.
+    private(set) var credentialRequest: CredentialRequest?
+    /// Most recent clipboard text received from the remote computer.
+    private(set) var remoteClipboardText: String?
+    /// Increments every time remote clipboard text arrives, so views can react to repeats.
+    private(set) var remoteClipboardEventCount = 0
+    /// Increments when the viewport should be reset to fit.
+    private(set) var fitRequestCount = 0
+
+    var modifiers = ModifierState()
+    var controlMode: ControlMode
+    var isKeyboardVisible = false
+
+    var isObserveOnly: Bool { screen.observeOnly }
+
+    // MARK: Unobserved, high frequency state for the framebuffer view
+
+    /// Current framebuffer image. Not observed: read it from `onFramebufferUpdate`.
+    @ObservationIgnored private(set) var image: CGImage?
+    /// Remote cursor image and hotspot (in cursor pixels). Nil when the server hides the cursor
+    /// or never sends one.
+    @ObservationIgnored private(set) var cursorImage: CGImage?
+    @ObservationIgnored private(set) var cursorHotspot: CGPoint = .zero
+    /// Region-updated signal. Called on the main actor with the dirty rect in framebuffer pixels.
+    @ObservationIgnored var onFramebufferUpdate: (@MainActor (CGRect) -> Void)?
+    /// Called on the main actor when the remote cursor shape changes.
+    @ObservationIgnored var onCursorUpdate: (@MainActor () -> Void)?
+
+    // MARK: Private
+
+    private let credentials: any CredentialStore
+    @ObservationIgnored private var connection: VNCConnection?
+    @ObservationIgnored private var engineDelegate: EngineDelegate?
+    @ObservationIgnored private var attemptID = 0
+    @ObservationIgnored private var pendingCredentialCompletion: ((VNCCredential?) -> Void)?
+    @ObservationIgnored private var pendingRequiresUsername = false
+    @ObservationIgnored private var allowStoredPassword = true
+    @ObservationIgnored private var nextPromptError: String?
+    @ObservationIgnored private var credentialsSupplied = false
+    @ObservationIgnored private var usedStoredPassword = false
+    @ObservationIgnored private var credentialCancelledByUser = false
+    @ObservationIgnored private var enteredUsername: String?
+    @ObservationIgnored private var passwordToPersist: String?
+    @ObservationIgnored private var shouldPersistPassword: Bool?
+    @ObservationIgnored private var userRequestedDisconnect = false
+    @ObservationIgnored private var disconnectMessage: String?
+    @ObservationIgnored private var wasConnectedThisAttempt = false
+    @ObservationIgnored private var dragModifiers: [ModifierKey] = []
+    @ObservationIgnored private var lastSentClipboardText: String?
+    @ObservationIgnored private var pasteboardObserver: NSObjectProtocol?
+
+    init(screen: SavedScreen, credentials: any CredentialStore) {
+        self.screen = screen
+        self.credentials = credentials
+        self.controlMode = screen.controlMode
+    }
+
+    // MARK: - Lifecycle
+
+    /// Starts a fresh connection. A stored password is tried first.
+    func connect() {
+        switch state {
+        case .connecting, .authenticating, .connected:
+            return
+        case .idle, .failed, .disconnected:
+            break
+        }
+        startPasteboardObservation()
+        startAttempt(allowStoredPassword: true, promptError: nil)
+    }
+
+    /// Closes the connection. When `message` is given the session ends in `.failed(message)`
+    /// so the user sees why (for example after a long time in the background).
+    func disconnect(message: String? = nil) {
+        answerPendingCredential(with: nil)
+        credentialRequest = nil
+        dragModifiers = []
+
+        guard let connection else {
+            if let message {
+                state = .failed(message)
+            } else if state != .idle {
+                state = .disconnected
+            }
+            return
+        }
+
+        userRequestedDisconnect = true
+        disconnectMessage = message
+        connection.disconnect()
+        state = message.map { State.failed($0) } ?? .disconnected
+    }
+
+    /// Disconnects and stops observing the pasteboard. Call when the session view goes away.
+    func shutdown() {
+        disconnect()
+        if let pasteboardObserver {
+            NotificationCenter.default.removeObserver(pasteboardObserver)
+        }
+        pasteboardObserver = nil
+        onFramebufferUpdate = nil
+        onCursorUpdate = nil
+    }
+
+    func requestFit() {
+        fitRequestCount += 1
+    }
+
+    // MARK: - Credentials
+
+    func submitCredentials(username: String, password: String, savePassword: Bool) {
+        guard pendingCredentialCompletion != nil else { return }
+        credentialRequest = nil
+        let credential: VNCCredential
+        if pendingRequiresUsername {
+            enteredUsername = username
+            credential = VNCUsernamePasswordCredential(username: username, password: password)
+        } else {
+            credential = VNCPasswordCredential(password: password)
+        }
+        passwordToPersist = password
+        shouldPersistPassword = savePassword
+        credentialsSupplied = true
+        usedStoredPassword = false
+        state = .connecting
+        answerPendingCredential(with: credential)
+    }
+
+    func cancelCredentials() {
+        guard pendingCredentialCompletion != nil else { return }
+        credentialRequest = nil
+        credentialCancelledByUser = true
+        answerPendingCredential(with: nil)
+    }
+
+    // MARK: - Pointer input
+
+    private var canSendInput: Bool {
+        !screen.observeOnly && state == .connected && connection != nil
+    }
+
+    func pointerMove(to point: CGPoint) {
+        let p = clamp(point)
+        cursorPosition = p
+        guard canSendInput, let connection else { return }
+        let (x, y) = engineCoordinates(p)
+        connection.mouseMove(x: x, y: y)
+    }
+
+    /// Presses a button and keeps it held (for drags). Active toolbar modifiers are pressed
+    /// with it and released by the matching `pointerUp`.
+    func pointerDown(_ button: PointerButton, at point: CGPoint) {
+        let p = clamp(point)
+        cursorPosition = p
+        guard canSendInput, let connection else { return }
+        let (x, y) = engineCoordinates(p)
+        releaseDragModifiers()
+        dragModifiers = modifiers.active
+        pressModifiers(dragModifiers)
+        connection.mouseButtonDown(engineButton(button), x: x, y: y)
+    }
+
+    func pointerUp(_ button: PointerButton, at point: CGPoint) {
+        let p = clamp(point)
+        cursorPosition = p
+        guard canSendInput, let connection else { return }
+        let (x, y) = engineCoordinates(p)
+        connection.mouseButtonUp(engineButton(button), x: x, y: y)
+        if !dragModifiers.isEmpty {
+            releaseModifiers(dragModifiers)
+            dragModifiers = []
+            modifiers.consumeOnce()
+        }
+    }
+
+    func click(at point: CGPoint, button: PointerButton = .left, count: Int = 1) {
+        let p = clamp(point)
+        cursorPosition = p
+        guard canSendInput, let connection else { return }
+        let (x, y) = engineCoordinates(p)
+        let mods = modifiers.active
+        pressModifiers(mods)
+        let vncButton = engineButton(button)
+        for _ in 0..<max(1, count) {
+            connection.mouseButtonDown(vncButton, x: x, y: y)
+            connection.mouseButtonUp(vncButton, x: x, y: y)
+        }
+        releaseModifiers(mods)
+        if !mods.isEmpty {
+            modifiers.consumeOnce()
+        }
+    }
+
+    func doubleClick(at point: CGPoint) {
+        click(at: point, button: .left, count: 2)
+    }
+
+    func rightClick(at point: CGPoint) {
+        click(at: point, button: .right, count: 1)
+    }
+
+    /// Sends wheel steps at a framebuffer point. Positive `dy` scrolls toward the top of the
+    /// document (wheel up), positive `dx` scrolls toward the left (wheel left). With natural
+    /// scrolling this equals the direction the fingers moved.
+    func scroll(dx: Int, dy: Int, at point: CGPoint) {
+        let p = clamp(point)
+        cursorPosition = p
+        guard canSendInput, let connection else { return }
+        let (x, y) = engineCoordinates(p)
+        if dy > 0 {
+            connection.mouseWheel(.up, x: x, y: y, steps: UInt32(dy))
+        } else if dy < 0 {
+            connection.mouseWheel(.down, x: x, y: y, steps: UInt32(-dy))
+        }
+        if dx > 0 {
+            connection.mouseWheel(.left, x: x, y: y, steps: UInt32(dx))
+        } else if dx < 0 {
+            connection.mouseWheel(.right, x: x, y: y, steps: UInt32(-dx))
+        }
+    }
+
+    // MARK: - Keyboard input
+
+    /// Taps a key with the active toolbar modifiers held, then consumes one-shot modifiers.
+    func keyTap(_ keysym: UInt32) {
+        guard canSendInput, let connection else { return }
+        let mods = modifiers.active
+        pressModifiers(mods)
+        connection.keyDown(VNCKeyCode(keysym))
+        connection.keyUp(VNCKeyCode(keysym))
+        releaseModifiers(mods)
+        if !mods.isEmpty {
+            modifiers.consumeOnce()
+        }
+    }
+
+    /// Raw key down, used by the hardware keyboard path. No toolbar modifiers are applied.
+    func keyDown(_ keysym: UInt32) {
+        guard canSendInput, let connection else { return }
+        connection.keyDown(VNCKeyCode(keysym))
+    }
+
+    /// Raw key up, used by the hardware keyboard path.
+    func keyUp(_ keysym: UInt32) {
+        guard canSendInput, let connection else { return }
+        connection.keyUp(VNCKeyCode(keysym))
+    }
+
+    /// Types text. A single character goes through `keyTap` so latched toolbar modifiers
+    /// apply (for example Command then "c"). Longer text is typed as is.
+    func typeText(_ text: String) {
+        guard canSendInput, let connection else { return }
+        if text.count == 1, let character = text.first {
+            if let keysym = X11Keysym.keysym(for: character) {
+                keyTap(keysym)
+            }
+            return
+        }
+        for character in text {
+            guard let keysym = X11Keysym.keysym(for: character) else { continue }
+            connection.keyDown(VNCKeyCode(keysym))
+            connection.keyUp(VNCKeyCode(keysym))
+        }
+    }
+
+    // MARK: - Clipboard
+
+    /// Puts text on the remote clipboard. RoyalVNCKit has no direct "send clipboard" API: it
+    /// watches the local general pasteboard while connected and forwards changes to the
+    /// server, so the text is placed on the local pasteboard and the engine sends it.
+    func sendClipboard(_ text: String) {
+        guard canSendInput, !text.isEmpty else { return }
+        lastSentClipboardText = text
+        UIPasteboard.general.string = text
+    }
+
+    // MARK: - Attempts
+
+    private func startAttempt(allowStoredPassword: Bool, promptError: String?) {
+        attemptID += 1
+        self.allowStoredPassword = allowStoredPassword
+        nextPromptError = promptError
+        credentialsSupplied = false
+        usedStoredPassword = false
+        credentialCancelledByUser = false
+        userRequestedDisconnect = false
+        disconnectMessage = nil
+        wasConnectedThisAttempt = false
+        passwordToPersist = nil
+        shouldPersistPassword = nil
+        credentialRequest = nil
+        dragModifiers = []
+        state = .connecting
+
+        let port = UInt16(clamping: screen.port)
+        let inputMode: VNCConnection.Settings.InputMode = screen.observeOnly
+            ? VNCConnection.Settings.InputMode.none
+            : VNCConnection.Settings.InputMode.forwardKeyboardShortcutsEvenIfInUseLocally
+        let settings = VNCConnection.Settings(
+            isDebugLoggingEnabled: false,
+            hostname: screen.host.trimmingCharacters(in: .whitespacesAndNewlines),
+            port: port,
+            isShared: true,
+            isScalingEnabled: false,
+            useDisplayLink: false,
+            inputMode: inputMode,
+            isClipboardRedirectionEnabled: !screen.observeOnly,
+            colorDepth: .depth24Bit,
+            frameEncodings: .default
+        )
+
+        let newConnection = VNCConnection(settings: settings)
+        let delegate = EngineDelegate(session: self, attemptID: attemptID)
+        newConnection.delegate = delegate
+        connection = newConnection
+        engineDelegate = delegate
+        newConnection.connect()
+    }
+
+    private func answerPendingCredential(with credential: VNCCredential?) {
+        guard let completion = pendingCredentialCompletion else { return }
+        pendingCredentialCompletion = nil
+        completion(credential)
+    }
+
+    // MARK: - Engine events (main actor)
+
+    fileprivate func engineStateDidChange(status: VNCConnection.Status, error: Error?, attemptID: Int) {
+        guard attemptID == self.attemptID else { return }
+        switch status {
+        case .connecting:
+            if state != .authenticating, !userRequestedDisconnect {
+                state = .connecting
+            }
+        case .connected:
+            guard !userRequestedDisconnect else { return }
+            wasConnectedThisAttempt = true
+            credentialRequest = nil
+            state = .connected
+            persistPasswordChoice()
+        case .disconnecting:
+            break
+        case .disconnected:
+            handleEngineDisconnect(error: error)
+        }
+    }
+
+    fileprivate func engineNeedsCredential(requiresUsername: Bool,
+                                           attemptID: Int,
+                                           completion: @escaping (VNCCredential?) -> Void) {
+        guard attemptID == self.attemptID, !userRequestedDisconnect else {
+            completion(nil)
+            return
+        }
+        // Never leave an earlier request hanging.
+        answerPendingCredential(with: nil)
+
+        let username = enteredUsername ?? screen.username
+
+        if allowStoredPassword {
+            allowStoredPassword = false
+            let stored = (try? credentials.password(for: screen.id)) ?? nil
+            if let stored, !stored.isEmpty, !(requiresUsername && username.isEmpty) {
+                credentialsSupplied = true
+                usedStoredPassword = true
+                if requiresUsername {
+                    completion(VNCUsernamePasswordCredential(username: username, password: stored))
+                } else {
+                    completion(VNCPasswordCredential(password: stored))
+                }
+                return
+            }
+        }
+
+        pendingCredentialCompletion = completion
+        pendingRequiresUsername = requiresUsername
+        state = .authenticating
+        credentialRequest = CredentialRequest(requiresUsername: requiresUsername,
+                                              suggestedUsername: username,
+                                              errorMessage: nextPromptError)
+        nextPromptError = nil
+    }
+
+    fileprivate func engineFramebufferChanged(_ framebuffer: VNCFramebuffer, attemptID: Int) {
+        guard attemptID == self.attemptID else { return }
+        let size = CGSize(width: CGFloat(framebuffer.size.width), height: CGFloat(framebuffer.size.height))
+        if size != framebufferSize {
+            framebufferSize = size
+            if cursorPosition == .zero || cursorPosition.x >= size.width || cursorPosition.y >= size.height {
+                cursorPosition = CGPoint(x: size.width / 2, y: size.height / 2)
+            }
+        }
+        image = Self.makeImage(from: framebuffer)
+        onFramebufferUpdate?(CGRect(origin: .zero, size: size))
+    }
+
+    fileprivate func engineFramebufferUpdated(_ framebuffer: VNCFramebuffer, dirty: CGRect, attemptID: Int) {
+        guard attemptID == self.attemptID else { return }
+        let size = CGSize(width: CGFloat(framebuffer.size.width), height: CGFloat(framebuffer.size.height))
+        guard size == framebufferSize else {
+            // A resize callback is still on its way; it will redraw everything.
+            return
+        }
+        image = Self.makeImage(from: framebuffer)
+        onFramebufferUpdate?(dirty)
+    }
+
+    fileprivate func engineCursorUpdated(image: CGImage?, hotspot: CGPoint, attemptID: Int) {
+        guard attemptID == self.attemptID else { return }
+        cursorImage = image
+        cursorHotspot = hotspot
+        onCursorUpdate?()
+    }
+
+    private func handleEngineDisconnect(error: Error?) {
+        let wasConnected = wasConnectedThisAttempt
+        connection?.delegate = nil
+        connection = nil
+        engineDelegate = nil
+        pendingCredentialCompletion = nil
+        credentialRequest = nil
+        dragModifiers = []
+        image = nil
+
+        if userRequestedDisconnect {
+            state = disconnectMessage.map { State.failed($0) } ?? .disconnected
+            return
+        }
+
+        if credentialCancelledByUser {
+            state = .failed("Sign in was cancelled.")
+            return
+        }
+
+        if let error, credentialsSupplied, !wasConnected, Self.isRejectedCredential(error) {
+            let message = usedStoredPassword
+                ? "The saved password was not accepted. Enter it again."
+                : "The user name or password was not accepted."
+            startAttempt(allowStoredPassword: false, promptError: message)
+            return
+        }
+
+        state = .failed(failureMessage(for: error, wasConnected: wasConnected))
+    }
+
+    private func persistPasswordChoice() {
+        guard let shouldPersist = shouldPersistPassword else { return }
+        if shouldPersist, let password = passwordToPersist {
+            try? credentials.setPassword(password, for: screen.id)
+        } else if !shouldPersist {
+            try? credentials.setPassword(nil, for: screen.id)
+        }
+        passwordToPersist = nil
+        shouldPersistPassword = nil
+    }
+
+    // MARK: - Pasteboard
+
+    private func startPasteboardObservation() {
+        guard pasteboardObserver == nil, !screen.observeOnly else { return }
+        pasteboardObserver = NotificationCenter.default.addObserver(
+            forName: UIPasteboard.changedNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pasteboardDidChange()
+            }
+        }
+    }
+
+    private func pasteboardDidChange() {
+        // Only changes made inside this app are reported, which while a session is open
+        // means text the engine received from the server (or text we sent ourselves).
+        guard state == .connected else { return }
+        guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
+        if text == lastSentClipboardText {
+            lastSentClipboardText = nil
+            return
+        }
+        remoteClipboardText = text
+        remoteClipboardEventCount += 1
+    }
+
+    // MARK: - Helpers
+
+    private func clamp(_ point: CGPoint) -> CGPoint {
+        let maxX = max(0, framebufferSize.width - 1)
+        let maxY = max(0, framebufferSize.height - 1)
+        return CGPoint(x: min(max(point.x, 0), maxX), y: min(max(point.y, 0), maxY))
+    }
+
+    private func engineCoordinates(_ point: CGPoint) -> (UInt16, UInt16) {
+        let x = UInt16(clamping: Int(point.x.rounded(.down)))
+        let y = UInt16(clamping: Int(point.y.rounded(.down)))
+        return (x, y)
+    }
+
+    private func engineButton(_ button: PointerButton) -> VNCMouseButton {
+        switch button {
+        case .left: return .left
+        case .middle: return .middle
+        case .right: return .right
+        }
+    }
+
+    private func pressModifiers(_ mods: [ModifierKey]) {
+        guard let connection else { return }
+        for key in mods {
+            connection.keyDown(VNCKeyCode(key.keysym))
+        }
+    }
+
+    private func releaseModifiers(_ mods: [ModifierKey]) {
+        guard let connection else { return }
+        for key in mods.reversed() {
+            connection.keyUp(VNCKeyCode(key.keysym))
+        }
+    }
+
+    private func releaseDragModifiers() {
+        guard !dragModifiers.isEmpty else { return }
+        releaseModifiers(dragModifiers)
+        dragModifiers = []
+    }
+
+    private func failureMessage(for error: Error?, wasConnected: Bool) -> String {
+        guard let error else {
+            return wasConnected
+                ? "The remote computer ended the session."
+                : "The connection was closed before it was ready."
+        }
+        let detail = Self.describe(error)
+        if wasConnected {
+            return "The connection was lost. \(detail)"
+        }
+        return "Could not connect to \(screen.host). \(detail)"
+    }
+
+    private static func describe(_ error: Error) -> String {
+        if let localized = error as? LocalizedError, let description = localized.errorDescription {
+            return description
+        }
+        return error.localizedDescription
+    }
+
+    private static func isRejectedCredential(_ error: Error) -> Bool {
+        if let vncError = error as? VNCError {
+            switch vncError {
+            case .authentication(let authError):
+                switch authError {
+                case .securityHandshakingFailed, .ardAuthenticationFailed, .ultraVNCMSLogonIIAuthenticationFailed:
+                    return true
+                default:
+                    return false
+                }
+            case .connection(let connectionError):
+                return isClosedDuringSecurityResult(connectionError)
+            default:
+                return false
+            }
+        }
+        if let connectionError = error as? VNCError.ConnectionError {
+            return isClosedDuringSecurityResult(connectionError)
+        }
+        return false
+    }
+
+    /// Some servers drop the connection instead of sending a failure result after a wrong
+    /// password. The engine reports that as a close during the security result phase.
+    private static func isClosedDuringSecurityResult(_ error: VNCError.ConnectionError) -> Bool {
+        switch error {
+        case .closedDuringHandshake(let phase, _):
+            return phase.contains("Security Type Result")
+        default:
+            return false
+        }
+    }
+
+    /// Wraps the engine's pixel memory in a CGImage without copying. The provider retains the
+    /// framebuffer object, so the memory stays valid for as long as the image is alive even if
+    /// the engine replaces the framebuffer after a resize. Pixels are 32 bit little endian
+    /// BGRX, which is what RoyalVNCKit writes for its forced 24 bit depth pixel format.
+    private static func makeImage(from framebuffer: VNCFramebuffer) -> CGImage? {
+        let width = Int(framebuffer.size.width)
+        let height = Int(framebuffer.size.height)
+        guard width > 0, height > 0 else { return nil }
+        let byteCount = framebuffer.surfaceByteCount
+        let bytesPerRow = byteCount / height
+        guard bytesPerRow >= width * 4 else { return nil }
+
+        let info = Unmanaged.passRetained(framebuffer).toOpaque()
+        guard let provider = CGDataProvider(
+            dataInfo: info,
+            data: UnsafeRawPointer(framebuffer.surfaceAddress),
+            size: byteCount,
+            releaseData: { info, _, _ in
+                guard let info else { return }
+                Unmanaged<VNCFramebuffer>.fromOpaque(info).release()
+            }
+        ) else {
+            return nil
+        }
+
+        let bitmapInfo = CGBitmapInfo(rawValue: CGBitmapInfo.byteOrder32Little.rawValue
+                                      | CGImageAlphaInfo.noneSkipFirst.rawValue)
+        return CGImage(width: width,
+                       height: height,
+                       bitsPerComponent: 8,
+                       bitsPerPixel: 32,
+                       bytesPerRow: bytesPerRow,
+                       space: colorSpace,
+                       bitmapInfo: bitmapInfo,
+                       provider: provider,
+                       decode: nil,
+                       shouldInterpolate: false,
+                       intent: .defaultIntent)
+    }
+
+    private static let colorSpace: CGColorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+}
+
+// MARK: - Engine delegate
+
+/// Receives RoyalVNCKit delegate callbacks on the engine's own queues and forwards them to
+/// the main actor. One instance per connection attempt so stale callbacks can be ignored.
+private final class EngineDelegate: NSObject, VNCConnectionDelegate {
+    weak var session: RemoteSession?
+    let attemptID: Int
+
+    private let lock = NSLock()
+    private var dirtyRect = CGRect.null
+    private var redrawScheduled = false
+    private var lastRedraw: CFAbsoluteTime = 0
+
+    /// Upper bound on redraws; each redraw hands a full frame to Core Animation.
+    private static let minimumRedrawInterval: CFAbsoluteTime = 1.0 / 60.0
+
+    init(session: RemoteSession, attemptID: Int) {
+        self.session = session
+        self.attemptID = attemptID
+        super.init()
+    }
+
+    func connection(_ connection: VNCConnection,
+                    stateDidChange connectionState: VNCConnection.ConnectionState) {
+        let status = connectionState.status
+        let error = connectionState.error
+        let attemptID = self.attemptID
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.session?.engineStateDidChange(status: status, error: error, attemptID: attemptID)
+            }
+        }
+    }
+
+    func connection(_ connection: VNCConnection,
+                    credentialFor authenticationType: VNCAuthenticationType,
+                    completion: @escaping (VNCCredential?) -> Void) {
+        let requiresUsername = authenticationType.requiresUsername
+        let attemptID = self.attemptID
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let session = self?.session else {
+                    completion(nil)
+                    return
+                }
+                session.engineNeedsCredential(requiresUsername: requiresUsername,
+                                              attemptID: attemptID,
+                                              completion: completion)
+            }
+        }
+    }
+
+    func connection(_ connection: VNCConnection,
+                    didCreateFramebuffer framebuffer: VNCFramebuffer) {
+        forwardFramebufferChange(framebuffer)
+    }
+
+    func connection(_ connection: VNCConnection,
+                    didResizeFramebuffer framebuffer: VNCFramebuffer) {
+        forwardFramebufferChange(framebuffer)
+    }
+
+    func connection(_ connection: VNCConnection,
+                    didUpdateFramebuffer framebuffer: VNCFramebuffer,
+                    x: UInt16, y: UInt16,
+                    width: UInt16, height: UInt16) {
+        let rect = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+        lock.lock()
+        dirtyRect = dirtyRect.union(rect)
+        let shouldSchedule = !redrawScheduled
+        redrawScheduled = true
+        let elapsed = CFAbsoluteTimeGetCurrent() - lastRedraw
+        lock.unlock()
+        guard shouldSchedule else { return }
+
+        // Coalesce: many region updates arrive per server frame, so redraw at most once per
+        // display refresh with the union of everything that changed.
+        let delay = max(0, Self.minimumRedrawInterval - elapsed)
+        let attemptID = self.attemptID
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.lock.lock()
+            let dirty = self.dirtyRect
+            self.dirtyRect = .null
+            self.redrawScheduled = false
+            self.lastRedraw = CFAbsoluteTimeGetCurrent()
+            self.lock.unlock()
+            MainActor.assumeIsolated {
+                self.session?.engineFramebufferUpdated(framebuffer, dirty: dirty, attemptID: attemptID)
+            }
+        }
+    }
+
+    func connection(_ connection: VNCConnection,
+                    didUpdateCursor cursor: VNCCursor) {
+        let image = cursor.isEmpty ? nil : cursor.cgImage
+        let hotspot = cursor.cgHotspot
+        let attemptID = self.attemptID
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.session?.engineCursorUpdated(image: image, hotspot: hotspot, attemptID: attemptID)
+            }
+        }
+    }
+
+    private func forwardFramebufferChange(_ framebuffer: VNCFramebuffer) {
+        let attemptID = self.attemptID
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.session?.engineFramebufferChanged(framebuffer, attemptID: attemptID)
+            }
+        }
+    }
+}

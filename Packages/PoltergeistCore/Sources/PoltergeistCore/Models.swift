@@ -1,0 +1,64 @@
+import Foundation
+
+public enum RemoteOS: String, Codable, CaseIterable, Sendable {
+    case mac
+    case windows
+    case linux
+    case raspberryPi
+
+    public var displayName: String {
+        switch self {
+        case .mac: return "Mac"
+        case .windows: return "Windows"
+        case .linux: return "Linux"
+        case .raspberryPi: return "Raspberry Pi"
+        }
+    }
+}
+
+public enum ControlMode: String, Codable, CaseIterable, Sendable {
+    case touch
+    case trackpad
+}
+
+public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var host: String
+    public var port: Int
+    public var os: RemoteOS
+    public var username: String
+    public var groupID: UUID?
+    public var controlMode: ControlMode
+    public var observeOnly: Bool
+    public var lastConnectedAt: Date?
+    public var sortIndex: Int
+
+    public init(id: UUID = UUID(), name: String, host: String, port: Int = 5900, os: RemoteOS = .mac,
+                username: String = "", groupID: UUID? = nil, controlMode: ControlMode = .touch,
+                observeOnly: Bool = false, lastConnectedAt: Date? = nil, sortIndex: Int = 0) {
+        self.id = id
+        self.name = name
+        self.host = host
+        self.port = port
+        self.os = os
+        self.username = username
+        self.groupID = groupID
+        self.controlMode = controlMode
+        self.observeOnly = observeOnly
+        self.lastConnectedAt = lastConnectedAt
+        self.sortIndex = sortIndex
+    }
+}
+
+public struct ScreenGroup: Identifiable, Codable, Hashable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var sortIndex: Int
+
+    public init(id: UUID = UUID(), name: String, sortIndex: Int = 0) {
+        self.id = id
+        self.name = name
+        self.sortIndex = sortIndex
+    }
+}
