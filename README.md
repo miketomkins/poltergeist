@@ -2,11 +2,9 @@
 
 # Poltergeist
 
-A personal VNC client for iPhone and iPad, built for the stock macOS Screen Sharing server over your local network or Tailscale. Inspired by Screens.
+A personal VNC client for iPhone and iPad, built for the stock macOS Screen Sharing server over your local network or Tailscale.
 
 *Your Mac's cursor is moving and nobody is there.*
-
-This is a personal project. It is not affiliated with Apple.
 
 ## Status
 
