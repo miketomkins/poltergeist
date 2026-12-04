@@ -52,6 +52,9 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
+        # Only standard OS / authentication crypto (ARD login); skips the
+        # per-build export-compliance prompt in TestFlight.
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: "Poltergeist uses the local network to find Macs that have Screen Sharing turned on and to connect to them."
         NSBonjourServices:
           - _rfb._tcp
