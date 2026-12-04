@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to Poltergeist are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each heading is the app version (`MARKETING_VERSION`) shipped to TestFlight; the build number in TestFlight is the UTC time of the upload.
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-03
+
+First TestFlight build (0.1.0, build 202612040109).
+
+### Added
+- Library of saved screens with groups, plus Bonjour discovery of Macs on the local network.
+- Remote session against the stock macOS Screen Sharing server: Touch and Trackpad modes, on-screen and hardware keyboard, modifier keys, plain text clipboard, observe-only.
+- Floating radial toolbar with a docked fallback.
+- App icon and logo.

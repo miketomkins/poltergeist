@@ -57,6 +57,17 @@ project.yml              XcodeGen project definition
 .github/workflows/ci.yml Core tests and simulator build on macOS
 ```
 
+## Contributing and releases
+
+Every change starts as a GitHub issue and lands through a pull request that says `Fixes #N`. Work on a `feature/…` or `fix/…` branch off `main`; CI must be green before merging.
+
+Each PR that changes the app also:
+
+- bumps `MARKETING_VERSION` in `project.yml` (the only place it is set): patch for fixes, minor for features;
+- adds an entry under `[Unreleased]` in `CHANGELOG.md` linking the issue.
+
+TestFlight builds are uploaded from an up-to-date, clean `main`. The build number is the UTC time of the upload (`yyyymmddHHMM`), so it always increases, and a version that already has a build in App Store Connect is refused. When a version ships, its changelog entries move from `[Unreleased]` to a heading for that version.
+
 ## Acknowledgements
 
 The VNC protocol engine is [RoyalVNCKit](https://github.com/royalapplications/royalvnc) from Royal Apps, used under the MIT license. The upstream repository is archived, so Poltergeist pins it by exact revision in `project.yml`. RoyalVNCKit is only imported inside `App/Session`, so the engine can be swapped later.
