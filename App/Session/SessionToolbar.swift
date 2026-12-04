@@ -7,6 +7,7 @@ import PoltergeistCore
 struct SessionToolbar: View {
     @Bindable var session: RemoteSession
     let onDisconnect: () -> Void
+    let onFloat: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -109,6 +110,12 @@ struct SessionToolbar: View {
                 Label("Fit to Screen", systemImage: "arrow.down.right.and.arrow.up.left")
             }
 
+            Button {
+                onFloat()
+            } label: {
+                Label("Floating Controls", systemImage: "circle.grid.cross")
+            }
+
             if let text = session.remoteClipboardText {
                 Section("Remote clipboard") {
                     Text(text.count > 60 ? String(text.prefix(60)) + "..." : text)
@@ -133,7 +140,7 @@ struct SessionToolbar: View {
 
 // MARK: - Pieces
 
-private struct ModifierKeyButton: View {
+struct ModifierKeyButton: View {
     let key: ModifierKey
     let latch: ModifierState.Latch
     let action: () -> Void
@@ -182,7 +189,7 @@ private struct ModifierKeyButton: View {
     }
 }
 
-private struct ToolbarKeyLabel: View {
+struct ToolbarKeyLabel: View {
     let key: ToolbarKey
 
     var body: some View {
@@ -198,7 +205,7 @@ private struct ToolbarKeyLabel: View {
     }
 }
 
-private struct KeyCapButtonStyle: ButtonStyle {
+struct KeyCapButtonStyle: ButtonStyle {
     let isHighlighted: Bool
 
     func makeBody(configuration: Configuration) -> some View {

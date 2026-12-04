@@ -14,6 +14,7 @@ struct SessionView: View {
     @State private var savedIdleTimerDisabled: Bool?
     @State private var clipboardToastVisible = false
     @State private var clipboardToastTask: Task<Void, Never>?
+    @AppStorage(SessionToolbarStyle.storageKey) private var toolbarStyleRaw = SessionToolbarStyle.floating.rawValue
     @Environment(\.scenePhase) private var scenePhase
 
     init(screen: SavedScreen, credentials: CredentialStore, onClose: @escaping () -> Void) {
@@ -74,11 +75,26 @@ struct SessionView: View {
         }
     }
 
+    private var toolbarStyle: SessionToolbarStyle {
+        SessionToolbarStyle(rawValue: toolbarStyleRaw) ?? .floating
+    }
+
     private func connectedView(_ session: RemoteSession) -> some View {
         VStack(spacing: 0) {
             FramebufferView(session: session)
-                .ignoresSafeArea(.container, edges: [.top, .horizontal])
-            SessionToolbar(session: session, onDisconnect: close)
+                .ignoresSafeArea(.container, edges: toolbarStyle == .floating ? .all : [.top, .horizontal])
+            if toolbarStyle == .docked {
+                SessionToolbar(session: session, onDisconnect: close, onFloat: {
+                    toolbarStyleRaw = SessionToolbarStyle.floating.rawValue
+                })
+            }
+        }
+        .overlay {
+            if toolbarStyle == .floating {
+                RadialToolbar(session: session, onDisconnect: close, onDock: {
+                    toolbarStyleRaw = SessionToolbarStyle.docked.rawValue
+                })
+            }
         }
         .overlay(alignment: .top) {
             if clipboardToastVisible {
