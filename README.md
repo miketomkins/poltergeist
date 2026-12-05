@@ -6,6 +6,16 @@ A personal VNC client for iPhone and iPad, built for the stock macOS Screen Shar
 
 *Your Mac's cursor is moving and nobody is there.*
 
+## About
+
+👻 Somewhere in your house, a Mac is sitting there minding its own business. Then the cursor starts to move. Windows open. Someone types *hello*. Nobody is there.
+
+That's you, from the couch, on your iPhone or iPad.
+
+Poltergeist haunts the Screen Sharing server already built into macOS. There's nothing to install on the Mac and no account to sign up for: just turn on Screen Sharing, then drift in over your Wi-Fi or Tailscale from wherever you happen to be lurking. Tap to click, drag to scroll, and type like a ghost who's very good at keyboards.
+
+No séance required. Chains optional.
+
 ## Status
 
 v0.1, the first slice.
