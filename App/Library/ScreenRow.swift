@@ -23,10 +23,14 @@ enum AddressFormatter {
     }
 
     /// Short relative description such as "2 hr. ago".
-    static func relative(_ date: Date) -> String {
+    static func relative(_ date: Date, now: Date = Date()) -> String {
+        // The formatter says "in 0s" for a date a moment ago (or slightly ahead).
+        if abs(now.timeIntervalSince(date)) < 60 {
+            return "Just now"
+        }
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
-        return formatter.localizedString(for: date, relativeTo: Date())
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 }
 

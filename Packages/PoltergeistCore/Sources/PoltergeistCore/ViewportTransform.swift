@@ -102,4 +102,34 @@ public struct ViewportTransform: Equatable, Sendable {
         zoom = 1
         offset = .zero
     }
+
+    /// How the remote screen is scaled into the view.
+    public enum Scaling: Equatable, Sendable {
+        /// The whole remote screen is visible (zoom 1).
+        case fit
+        /// The remote screen covers the view; the overflow can be panned.
+        case fill
+        /// One framebuffer pixel per device pixel on a display with this scale (for example 3).
+        case actualSize(screenScale: CGFloat)
+    }
+
+    /// Applies a scaling mode, centring the remote screen.
+    public mutating func apply(_ scaling: Scaling) {
+        offset = .zero
+        guard !isDegenerate else {
+            zoom = 1
+            return
+        }
+        let target: CGFloat
+        switch scaling {
+        case .fit:
+            target = 1
+        case .fill:
+            target = max(viewSize.width / framebufferSize.width,
+                         viewSize.height / framebufferSize.height) / fitScale
+        case .actualSize(let screenScale):
+            target = (1 / max(screenScale, 1)) / fitScale
+        }
+        zoom = min(max(target, ViewportTransform.minZoom), ViewportTransform.maxZoom)
+    }
 }

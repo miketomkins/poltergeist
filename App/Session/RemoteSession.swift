@@ -49,14 +49,30 @@ final class RemoteSession {
     private(set) var remoteClipboardText: String?
     /// Increments every time remote clipboard text arrives, so views can react to repeats.
     private(set) var remoteClipboardEventCount = 0
-    /// Increments when the viewport should be reset to fit.
-    private(set) var fitRequestCount = 0
+    /// Latest scaling the user picked; `id` increments so repeats re-apply after a pinch.
+    private(set) var scalingRequest = ScalingRequest(scaling: .fit, id: 0)
 
     var modifiers = ModifierState()
     var controlMode: ControlMode
     var isKeyboardVisible = false
 
-    var isObserveOnly: Bool { screen.observeOnly }
+    /// True while no input is sent. Starts from the saved setting. A session opened for control
+    /// can switch to observing and back; one opened observe-only cannot take control, because
+    /// the engine was started without input.
+    var isObserveOnly: Bool {
+        didSet {
+            if screen.observeOnly && !isObserveOnly {
+                isObserveOnly = true
+                return
+            }
+            if isObserveOnly {
+                modifiers = ModifierState()
+                isKeyboardVisible = false
+            }
+        }
+    }
+
+    var canTakeControl: Bool { !screen.observeOnly }
 
     // MARK: Unobserved, high frequency state for the framebuffer view
 
@@ -98,6 +114,7 @@ final class RemoteSession {
         self.screen = screen
         self.credentials = credentials
         self.controlMode = screen.controlMode
+        self.isObserveOnly = screen.observeOnly
     }
 
     // MARK: - Lifecycle
@@ -148,7 +165,11 @@ final class RemoteSession {
     }
 
     func requestFit() {
-        fitRequestCount += 1
+        requestScaling(.fit)
+    }
+
+    func requestScaling(_ scaling: SessionScaling) {
+        scalingRequest = ScalingRequest(scaling: scaling, id: scalingRequest.id + 1)
     }
 
     // MARK: - Credentials
@@ -181,7 +202,7 @@ final class RemoteSession {
     // MARK: - Pointer input
 
     private var canSendInput: Bool {
-        !screen.observeOnly && state == .connected && connection != nil
+        !isObserveOnly && state == .connected && connection != nil
     }
 
     func pointerMove(to point: CGPoint) {
@@ -277,6 +298,16 @@ final class RemoteSession {
         if !mods.isEmpty {
             modifiers.consumeOnce()
         }
+    }
+
+    /// Sends a macOS shortcut with exactly its own modifiers. Latched toolbar modifiers are
+    /// left alone.
+    func sendShortcut(_ shortcut: SystemShortcut) {
+        guard canSendInput, let connection else { return }
+        pressModifiers(shortcut.modifiers)
+        connection.keyDown(VNCKeyCode(shortcut.keysym))
+        connection.keyUp(VNCKeyCode(shortcut.keysym))
+        releaseModifiers(shortcut.modifiers)
     }
 
     /// Raw key down, used by the hardware keyboard path. No toolbar modifiers are applied.
@@ -778,4 +809,32 @@ private final class EngineDelegate: NSObject, VNCConnectionDelegate {
             }
         }
     }
+}
+
+/// Scaling choices in the session Options menu.
+enum SessionScaling: String, CaseIterable {
+    case fit
+    case fill
+    case actualSize
+
+    var title: String {
+        switch self {
+        case .fit: return "Fit"
+        case .fill: return "Fill"
+        case .actualSize: return "Actual Size"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .fit: return "arrow.down.right.and.arrow.up.left"
+        case .fill: return "arrow.up.left.and.arrow.down.right"
+        case .actualSize: return "1.magnifyingglass"
+        }
+    }
+}
+
+struct ScalingRequest: Equatable {
+    let scaling: SessionScaling
+    let id: Int
 }
