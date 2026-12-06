@@ -111,23 +111,14 @@ struct SessionView: View {
     }
 
     private func connectingView(_ session: RemoteSession) -> some View {
-        VStack(spacing: 20) {
-            ProgressView()
-                .controlSize(.large)
-                .tint(.white)
-            VStack(spacing: 6) {
-                Text(session.state == .authenticating ? "Signing in" : "Connecting")
-                    .font(.headline)
-                Text("\(screen.name) (\(screen.host))")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            Button("Cancel", role: .cancel, action: close)
-                .buttonStyle(.bordered)
-        }
-        .padding()
-        .foregroundStyle(.white)
+        // The thumbnail stays nil until saved last frames exist (#6); the overlay then
+        // falls back to plain black.
+        ConnectingOverlay(
+            screenName: screen.name,
+            status: session.state.connectingStatus ?? "Connecting…",
+            thumbnail: nil,
+            onCancel: close
+        )
     }
 
     private func endedView(title: String, message: String) -> some View {
