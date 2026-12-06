@@ -20,7 +20,17 @@ public final class ThumbnailStore: @unchecked Sendable {
 
     public func save(_ data: Data, for screenID: UUID) throws {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        try data.write(to: url(for: screenID), options: .atomic)
+        try data.write(to: url(for: screenID), options: StorageProtection.writeOptions)
+    }
+
+    /// Raises thumbnails written by older builds to complete file protection.
+    public func protectExistingFiles() {
+        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
+            return
+        }
+        for file in files where file.pathExtension == "jpg" {
+            StorageProtection.protectExisting(file)
+        }
     }
 
     public func delete(for screenID: UUID) {
