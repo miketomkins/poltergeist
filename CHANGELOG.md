@@ -5,6 +5,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Changed
+- Connecting screen shows the Mac's name, a progress ring, the connection status and a Cancel pill; empty states share one short pattern, and Screen Sharing setup moved to a help sheet ([#9](https://github.com/miketomkins/poltergeist/issues/9)).
 - Connection editor and sign-in sheet restyled with grouped icon rows and round close and confirm buttons ([#8](https://github.com/miketomkins/poltergeist/issues/8)).
 
 ## [0.1.0] - 2026-12-03

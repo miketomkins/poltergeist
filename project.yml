@@ -79,7 +79,7 @@ targets:
         # The only place the app version is set. Bump it in every PR that changes
         # the app (patch for fixes, minor for features). The upload script sets
         # CURRENT_PROJECT_VERSION to a UTC timestamp for each TestFlight build.
-        MARKETING_VERSION: "0.2.0"
+        MARKETING_VERSION: "0.3.0"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6JD5Q2TT55

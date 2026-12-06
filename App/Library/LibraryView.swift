@@ -41,6 +41,7 @@ struct LibraryView: View {
     @State private var groupPrompt: GroupPrompt?
     @State private var groupName = ""
     @State private var groupToDelete: ScreenGroup?
+    @State private var showsSetupHelp = false
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -161,6 +162,9 @@ struct LibraryView: View {
                 isNew: target.isNew
             )
         }
+        .sheet(isPresented: $showsSetupHelp) {
+            ScreenSharingHelpView()
+        }
         .fullScreenCover(item: $sessionScreen) { screen in
             SessionView(screen: screen, credentials: credentials, onClose: {
                 sessionScreen = nil
@@ -178,14 +182,15 @@ struct LibraryView: View {
     // MARK: Empty state
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label("No Screens Yet", systemImage: "display")
-        } description: {
-            Text("On the Mac, open System Settings > General > Sharing and turn on Screen Sharing. Then add the Mac here using its IP address or hostname. A Tailscale MagicDNS name, such as my-mac.your-tailnet.ts.net, works as the host.")
-        } actions: {
-            Button("Add Screen") { newScreen() }
-                .buttonStyle(.borderedProminent)
-        }
+        EmptyStateView(
+            systemImage: "display",
+            title: "No Screens Yet",
+            message: "Add a Mac to start haunting it.",
+            actionTitle: "Add Screen",
+            action: { newScreen() },
+            linkTitle: "How to turn on Screen Sharing",
+            linkAction: { showsSetupHelp = true }
+        )
     }
 
     // MARK: List
@@ -257,9 +262,12 @@ struct LibraryView: View {
         let members = store.screens(in: group.id)
         return Section {
             if members.isEmpty {
-                Text("No screens in this group")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                EmptyStateView(
+                    systemImage: "rectangle.dashed",
+                    title: "No screens here",
+                    message: "Move a screen into this group from its menu.",
+                    size: .compact
+                )
             } else {
                 ForEach(members) { screen in
                     screenRow(screen)
