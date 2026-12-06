@@ -337,6 +337,10 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
         secondaryClick.addTarget(self, action: #selector(handleSecondaryClick(_:)))
         secondaryClick.buttonMaskRequired = .secondary
+        // Only a real mouse or trackpad. Without this, iOS 27 delivers ordinary finger taps to
+        // this recognizer, so every tap became a right-click at the finger and the Touch and
+        // Trackpad tap handlers never ran.
+        secondaryClick.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
 
         // Mouse wheels and trackpad scrolling from an attached pointer device. No touch types,
         // so this recognizer only ever sees scroll events.
