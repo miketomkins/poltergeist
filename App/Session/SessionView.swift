@@ -7,6 +7,8 @@ import PoltergeistCore
 struct SessionView: View {
     private let screen: SavedScreen
     private let credentials: CredentialStore
+    /// Where to keep this Mac's last frame; `nil` for screens that are not saved.
+    private let thumbnails: ThumbnailStore?
     private let onClose: () -> Void
 
     @State private var session: RemoteSession?
@@ -14,13 +16,21 @@ struct SessionView: View {
     @State private var savedIdleTimerDisabled: Bool?
     @State private var clipboardToastVisible = false
     @State private var clipboardToastTask: Task<Void, Never>?
+    @State private var connectingThumbnail: UIImage?
+    @State private var didCaptureThumbnail = false
     @AppStorage(SessionToolbarStyle.storageKey) private var toolbarStyleRaw = SessionToolbarStyle.floating.rawValue
     @Environment(\.scenePhase) private var scenePhase
 
-    init(screen: SavedScreen, credentials: CredentialStore, onClose: @escaping () -> Void) {
+    init(screen: SavedScreen, credentials: CredentialStore, thumbnails: ThumbnailStore?,
+         onClose: @escaping () -> Void) {
         self.screen = screen
         self.credentials = credentials
+        self.thumbnails = thumbnails
         self.onClose = onClose
+        // Read synchronously so the blurred last frame is there on the first frame.
+        _connectingThumbnail = State(initialValue: thumbnails.flatMap {
+            ThumbnailImages.load(for: screen.id, from: $0)
+        })
     }
 
     var body: some View {
@@ -111,12 +121,10 @@ struct SessionView: View {
     }
 
     private func connectingView(_ session: RemoteSession) -> some View {
-        // The thumbnail stays nil until saved last frames exist (#6); the overlay then
-        // falls back to plain black.
         ConnectingOverlay(
             screenName: screen.name,
             status: session.state.connectingStatus ?? "Connecting…",
-            thumbnail: nil,
+            thumbnail: connectingThumbnail,
             onCancel: close
         )
     }
@@ -176,6 +184,7 @@ struct SessionView: View {
     private func stop() {
         backgroundGrace.cancel()
         clipboardToastTask?.cancel()
+        captureThumbnail()
         session?.shutdown()
         updateIdleTimer(keepAwake: false)
     }
@@ -183,6 +192,14 @@ struct SessionView: View {
     private func close() {
         stop()
         onClose()
+    }
+
+    /// Saves the last frame as this Mac's library thumbnail. Sessions that never drew a frame
+    /// leave the previous thumbnail alone.
+    private func captureThumbnail() {
+        guard !didCaptureThumbnail, let thumbnails, let frame = session?.image else { return }
+        didCaptureThumbnail = true
+        ThumbnailImages.capture(frame, for: screen.id, into: thumbnails)
     }
 
     private func retry() {

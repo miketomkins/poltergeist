@@ -42,8 +42,26 @@ struct LibraryView: View {
     @State private var groupName = ""
     @State private var groupToDelete: ScreenGroup?
     @State private var showsSetupHelp = false
+    @State private var thumbnailImages: ThumbnailImages
+    @AppStorage(LibraryLayout.storageKey) private var layoutRaw = LibraryLayout.grid.rawValue
+    @AppStorage(LibrarySortOrder.storageKey) private var sortRaw = LibrarySortOrder.custom.rawValue
+
+    init(store: LibraryStore, credentials: CredentialStore) {
+        self.store = store
+        self.credentials = credentials
+        _thumbnailImages = State(initialValue: ThumbnailImages(store: store.thumbnails))
+    }
+
+    private var layout: LibraryLayout {
+        LibraryLayout(rawValue: layoutRaw) ?? .grid
+    }
+
+    private var sortOrder: LibrarySortOrder {
+        LibrarySortOrder(rawValue: sortRaw) ?? .custom
+    }
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     // MARK: Derived data
 
@@ -55,7 +73,7 @@ struct LibraryView: View {
     }
 
     private var ungroupedScreens: [SavedScreen] {
-        store.screens(in: nil)
+        store.screens(in: nil, sortedBy: sortOrder)
     }
 
     private var nearbyHosts: [DiscoveredHost] {
@@ -84,6 +102,10 @@ struct LibraryView: View {
         return result
     }
 
+    private func isInLibrary(_ screen: SavedScreen) -> Bool {
+        store.screens.contains { $0.id == screen.id }
+    }
+
     private func isSaved(_ discovered: DiscoveredHost) -> Bool {
         let discoveredHost = normalizedHost(discovered.host)
         let discoveredName = discovered.name.lowercased()
@@ -102,13 +124,16 @@ struct LibraryView: View {
                 if showsEmptyState {
                     emptyState
                 } else {
-                    libraryList
+                    libraryContent
                 }
             }
             .navigationTitle("Poltergeist")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     groupsMenu
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    displayMenu
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -166,11 +191,20 @@ struct LibraryView: View {
             ScreenSharingHelpView()
         }
         .fullScreenCover(item: $sessionScreen) { screen in
-            SessionView(screen: screen, credentials: credentials, onClose: {
-                sessionScreen = nil
-            })
+            SessionView(
+                screen: screen,
+                credentials: credentials,
+                thumbnails: isInLibrary(screen) ? store.thumbnails : nil,
+                onClose: {
+                    sessionScreen = nil
+                    thumbnailImages.reload(screen.id)
+                }
+            )
         }
-        .onAppear { browser.start() }
+        .onAppear {
+            browser.start()
+            thumbnailImages.preload(store.screens.map(\.id))
+        }
         .onDisappear { browser.stop() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && sessionScreen == nil {
@@ -195,6 +229,14 @@ struct LibraryView: View {
 
     // MARK: List
 
+    @ViewBuilder
+    private var libraryContent: some View {
+        switch layout {
+        case .grid: libraryGrid
+        case .list: libraryList
+        }
+    }
+
     private var libraryList: some View {
         List {
             if showsNearbySection {
@@ -210,6 +252,148 @@ struct LibraryView: View {
                     }
                 }
             }
+        }
+    }
+
+    // MARK: Grid
+
+    /// Two or more columns normally; one wide column at accessibility text sizes so names fit.
+    private var gridColumns: [GridItem] {
+        if dynamicTypeSize.isAccessibilitySize {
+            return [GridItem(.flexible(), alignment: .top)]
+        }
+        return [GridItem(.adaptive(minimum: 150, maximum: 260), spacing: 14, alignment: .top)]
+    }
+
+    private var libraryGrid: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                if showsNearbySection {
+                    gridSection(title: "Nearby", showsProgress: browser.state == .searching) {
+                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
+                            ForEach(nearbyHosts) { discovered in
+                                Button { connectToNearby(discovered) } label: {
+                                    ScreenCard(
+                                        seed: discovered.id,
+                                        name: discovered.name,
+                                        caption: "Nearby",
+                                        symbolName: "desktopcomputer",
+                                        thumbnail: nil,
+                                        onSave: { saveNearby(discovered) }
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(discovered.name)
+                                .accessibilityHint("Nearby. Connects without saving.")
+                            }
+                        }
+                        if browser.state == .permissionDenied {
+                            permissionDeniedRow
+                        }
+                        if case .failed(let message) = browser.state {
+                            Label("Could not search for nearby Macs. \(message)", systemImage: "exclamationmark.triangle")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                ForEach(sortedGroups) { group in
+                    let members = store.screens(in: group.id, sortedBy: sortOrder)
+                    gridSection(title: group.name) {
+                        if members.isEmpty {
+                            EmptyStateView(
+                                systemImage: "rectangle.dashed",
+                                title: "No screens here",
+                                message: "Move a screen into this group from its menu.",
+                                size: .compact
+                            )
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(Color(.tertiarySystemFill),
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        } else {
+                            screenGrid(members)
+                        }
+                    }
+                }
+                if !ungroupedScreens.isEmpty {
+                    gridSection(title: "Screens") {
+                        screenGrid(ungroupedScreens)
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+    }
+
+    private func gridSection<Content: View>(title: String, showsProgress: Bool = false,
+                                            @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
+                if showsProgress {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            content()
+        }
+    }
+
+    private func screenGrid(_ screens: [SavedScreen]) -> some View {
+        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
+            ForEach(screens) { screen in
+                Button { connect(screen) } label: {
+                    ScreenCard(
+                        seed: screen.id.uuidString,
+                        name: screen.name,
+                        caption: screen.cardCaption,
+                        symbolName: screen.os.symbolName,
+                        thumbnail: thumbnailImages.image(for: screen.id)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(screen.name)
+                .accessibilityValue(screen.cardCaption)
+                .contextMenu { screenActions(screen) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func screenActions(_ screen: SavedScreen) -> some View {
+        Button { connect(screen) } label: {
+            Label("Connect", systemImage: "play.fill")
+        }
+        Button { edit(screen) } label: {
+            Label("Edit", systemImage: "pencil")
+        }
+        Button { duplicate(screen) } label: {
+            Label("Duplicate", systemImage: "plus.square.on.square")
+        }
+        moveMenu(for: screen)
+        Button(role: .destructive) { pendingDelete = screen } label: {
+            Label("Delete", systemImage: "trash")
+        }
+    }
+
+    private var displayMenu: some View {
+        Menu {
+            Picker("Layout", selection: $layoutRaw) {
+                Label("Grid", systemImage: "square.grid.2x2").tag(LibraryLayout.grid.rawValue)
+                Label("List", systemImage: "list.bullet").tag(LibraryLayout.list.rawValue)
+            }
+            .pickerStyle(.inline)
+            Picker("Sort By", selection: $sortRaw) {
+                ForEach(LibrarySortOrder.allCases, id: \.self) { order in
+                    Text(order.displayName).tag(order.rawValue)
+                }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label("View Options", systemImage: "ellipsis")
         }
     }
 
@@ -259,7 +443,7 @@ struct LibraryView: View {
     }
 
     private func groupSection(_ group: ScreenGroup) -> some View {
-        let members = store.screens(in: group.id)
+        let members = store.screens(in: group.id, sortedBy: sortOrder)
         return Section {
             if members.isEmpty {
                 EmptyStateView(
@@ -285,21 +469,7 @@ struct LibraryView: View {
             ScreenRow(screen: screen)
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button { connect(screen) } label: {
-                Label("Connect", systemImage: "play.fill")
-            }
-            Button { edit(screen) } label: {
-                Label("Edit", systemImage: "pencil")
-            }
-            Button { duplicate(screen) } label: {
-                Label("Duplicate", systemImage: "plus.square.on.square")
-            }
-            moveMenu(for: screen)
-            Button(role: .destructive) { pendingDelete = screen } label: {
-                Label("Delete", systemImage: "trash")
-            }
-        }
+        .contextMenu { screenActions(screen) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button { connect(screen) } label: {
                 Label("Connect", systemImage: "play.fill")
@@ -431,6 +601,7 @@ struct LibraryView: View {
         copy.id = UUID()
         copy.name = screen.name + " Copy"
         copy.lastConnectedAt = nil
+        copy.connectionCount = 0
         copy.sortIndex = nextScreenSortIndex()
         if let stored = try? credentials.password(for: screen.id) {
             _ = try? credentials.setPassword(stored, for: copy.id)
