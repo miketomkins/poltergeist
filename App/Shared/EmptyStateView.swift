@@ -57,11 +57,13 @@ struct EmptyStateView: View {
                     .buttonBorderShape(.capsule)
                     .controlSize(.large)
                     .padding(.top, 8)
+                    .accessibilityIdentifier(AXID.action(actionTitle))
             }
             if let linkTitle, let linkAction {
                 Button(linkTitle, action: linkAction)
                     .font(.subheadline.weight(.medium))
                     .padding(.top, 4)
+                    .accessibilityIdentifier(AXID.action(linkTitle))
             }
         }
         .fixedSize(horizontal: false, vertical: true)

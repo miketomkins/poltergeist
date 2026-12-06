@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Throwaway RFB 3.8 server for testing Poltergeist end to end in the simulator.
+
+No authentication, a static 1440x900 desktop-like framebuffer, raw encoding only.
+Every KeyEvent, PointerEvent and ClientCutText is appended to a JSON-lines log so a test
+can assert exactly which keysyms / button masks the app sent. Binds 127.0.0.1 only.
+
+Usage: python3 fake_rfb.py [port=5901] [log=rfb-events.jsonl]
+Run it as a background process; add a screen in the app with host 127.0.0.1 and this port.
+"""
+import json, socket, struct, sys, threading, time
+
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 5901
+LOG = sys.argv[2] if len(sys.argv) > 2 else "rfb-events.jsonl"
+W, H = 1440, 900
+
+
+def make_pixels():
+    px = []
+    for y in range(H):
+        for x in range(W):
+            r = int(60 + 150 * x / W); g = int(80 + 60 * y / H); b = int(170 - 80 * x / W)
+            if 120 < x < 700 and 140 < y < 560:          # light "window" with title bar
+                r = g = b = 210 if y < 170 else 236
+            elif 600 < x < 1250 and 380 < y < 780:       # dark "window"
+                r = g = b = 30
+            elif 400 < x < 1040 and 830 < y < 880:       # "dock"
+                r = g = b = 200
+            px.append((r, g, b))
+    return px
+
+
+PIXELS = make_pixels()
+
+
+def recv_exact(conn, n):
+    data = b""
+    while len(data) < n:
+        chunk = conn.recv(n - len(data))
+        if not chunk:
+            raise ConnectionError("closed")
+        data += chunk
+    return data
+
+
+def log(event):
+    event["t"] = time.time()
+    with open(LOG, "a") as f:
+        f.write(json.dumps(event) + "\n")
+
+
+def encode(fmt):
+    bpp, depth, big, true_color, rmax, gmax, bmax, rs, gs, bs = fmt
+    code = {1: "B", 2: "H", 4: "I"}[bpp // 8]
+    pack = struct.Struct((">" if big else "<") + code).pack
+    out = bytearray()
+    for (r, g, b) in PIXELS:
+        out += pack(((r * rmax // 255) << rs) | ((g * gmax // 255) << gs) | ((b * bmax // 255) << bs))
+    return bytes(out)
+
+
+def handle(conn):
+    fmt = (32, 24, 0, 1, 255, 255, 255, 16, 8, 0)
+    cache = {}
+    conn.sendall(b"RFB 003.008\n")
+    recv_exact(conn, 12)
+    conn.sendall(bytes([1, 1]))          # one security type: None
+    recv_exact(conn, 1)
+    conn.sendall(struct.pack(">I", 0))   # SecurityResult OK
+    recv_exact(conn, 1)                  # ClientInit
+    name = b"Fake Mac"
+    conn.sendall(struct.pack(">HHBBBBHHHBBB3xI", W, H, *fmt, len(name)) + name)
+    log({"event": "connected"})
+    sent_full = False
+    while True:
+        kind = recv_exact(conn, 1)[0]
+        if kind == 0:                    # SetPixelFormat
+            recv_exact(conn, 3)
+            fmt = struct.unpack(">BBBBHHHBBB3x", recv_exact(conn, 16))
+            log({"event": "pixelformat", "fmt": list(fmt)})
+        elif kind == 2:                  # SetEncodings
+            _, n = struct.unpack(">BH", recv_exact(conn, 3))
+            recv_exact(conn, 4 * n)
+        elif kind == 3:                  # FramebufferUpdateRequest
+            incremental, *_ = struct.unpack(">BHHHH", recv_exact(conn, 9))
+            if incremental and sent_full:
+                time.sleep(0.2)
+                conn.sendall(struct.pack(">BxH", 0, 0))
+                continue
+            if fmt not in cache:
+                cache[fmt] = encode(fmt)
+            conn.sendall(struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", 0, 0, W, H, 0) + cache[fmt])
+            sent_full = True
+        elif kind == 4:                  # KeyEvent
+            down, key = struct.unpack(">B2xI", recv_exact(conn, 7))
+            log({"event": "key", "down": bool(down), "keysym": hex(key)})
+        elif kind == 5:                  # PointerEvent (mask 1=left, 4=right)
+            mask, x, y = struct.unpack(">BHH", recv_exact(conn, 5))
+            log({"event": "pointer", "mask": mask, "x": x, "y": y})
+        elif kind == 6:                  # ClientCutText
+            recv_exact(conn, 3)
+            (n,) = struct.unpack(">i", recv_exact(conn, 4))
+            text = recv_exact(conn, abs(n)) if n > 0 else b""
+            log({"event": "cuttext", "text": text.decode("latin-1")})
+        else:
+            log({"event": "unknown", "type": kind})
+            return
+
+
+def main():
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", PORT))
+    srv.listen(4)
+    print(f"listening on 127.0.0.1:{PORT}, log {LOG}", flush=True)
+    while True:
+        conn, _ = srv.accept()
+
+        def run(c=conn):
+            try:
+                handle(c)
+            except Exception as e:  # noqa: BLE001
+                log({"event": "closed", "why": str(e)})
+            finally:
+                c.close()
+        threading.Thread(target=run, daemon=True).start()
+
+
+if __name__ == "__main__":
+    main()

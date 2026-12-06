@@ -93,6 +93,7 @@ struct NearbyRow: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.primary)
+            .accessibilityIdentifier(AXID.Library.nearby(host.name))
 
             Button(action: onSave) {
                 Image(systemName: "plus.circle")
@@ -100,6 +101,7 @@ struct NearbyRow: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Save \(host.name)")
+            .accessibilityIdentifier(AXID.Library.saveNearby(host.name))
         }
     }
 }

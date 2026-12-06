@@ -144,6 +144,7 @@ struct IconTextFieldRow: View {
                 }
             }
             .accessibilityLabel(title)
+            .accessibilityIdentifier(AXID.field(title))
         }
     }
 }
@@ -171,6 +172,7 @@ struct IconPickerRow<Value: Hashable, Options: View>: View {
             }
             .accessibilityLabel(title)
             .accessibilityValue(valueLabel)
+            .accessibilityIdentifier(AXID.picker(title))
         }
     }
 }
@@ -186,6 +188,7 @@ struct IconToggleRow: View {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .tint(.accentColor)
+                .accessibilityIdentifier(AXID.toggle(title))
         }
     }
 }
@@ -206,6 +209,7 @@ struct ActionRow: View {
                 .contentShape(Rectangle())
         }
         .foregroundStyle(role == .destructive ? Color.red : Color.accentColor)
+        .accessibilityIdentifier(AXID.action(title))
     }
 }
 
@@ -233,6 +237,7 @@ struct SheetCircleButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityTitle)
+        .accessibilityIdentifier(kind == .close ? AXID.Sheet.close : AXID.Sheet.confirm)
     }
 
     private var foreground: Color {

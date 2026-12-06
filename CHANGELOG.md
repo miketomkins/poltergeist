@@ -8,6 +8,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 - Taps on the remote screen were sent as right-clicks on iOS 27, in both Touch and Trackpad mode ([#17](https://github.com/miketomkins/poltergeist/issues/17)).
 
 ### Added
+- Agent QA: stable accessibility identifiers on the controls that Simulator automation drives (not spoken by VoiceOver), plus written QA flows in `docs/qa-flows/` and a fake VNC server in `scripts/qa/` so an AI agent can test the app end to end ([#16](https://github.com/miketomkins/poltergeist/issues/16)).
 - Session ring rework: the ring is always on screen and shrinks and dims when idle (first touch only wakes it); modifier and editing keys swap into the ring in place; an Options menu holds clipboard, cursor mode, scaling (Fit, Fill, Actual Size), Control or Observe, toolbar style and Close Connection; a Shortcuts menu sends special keys, function keys and common macOS shortcuts; the ring can be dragged and remembers its position ([#7](https://github.com/miketomkins/poltergeist/issues/7)).
 - Library card grid: each saved Mac shows its last frame (or a gradient if it has never connected), with a Grid/List layout and Name, Last Connected, Connection Count or Custom Order sorting that persist across launches. The connecting screen now shows the blurred last frame ([#6](https://github.com/miketomkins/poltergeist/issues/6)).
 

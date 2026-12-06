@@ -131,9 +131,11 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     groupsMenu
+                        .accessibilityIdentifier(AXID.Library.groupsMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     displayMenu
+                        .accessibilityIdentifier(AXID.Library.displayMenu)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -141,6 +143,7 @@ struct LibraryView: View {
                     } label: {
                         Label("New Screen", systemImage: "plus")
                     }
+                    .accessibilityIdentifier(AXID.Library.newScreen)
                 }
             }
             .confirmationDialog(
@@ -285,6 +288,7 @@ struct LibraryView: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(discovered.name)
                                 .accessibilityHint("Nearby. Connects without saving.")
+                                .accessibilityIdentifier(AXID.Library.nearby(discovered.name))
                             }
                         }
                         if browser.state == .permissionDenied {
@@ -357,6 +361,7 @@ struct LibraryView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(screen.name)
                 .accessibilityValue(screen.cardCaption)
+                .accessibilityIdentifier(AXID.Library.screen(screen.name))
                 .contextMenu { screenActions(screen) }
             }
         }
@@ -469,6 +474,7 @@ struct LibraryView: View {
             ScreenRow(screen: screen)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier(AXID.Library.screen(screen.name))
         .contextMenu { screenActions(screen) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button { connect(screen) } label: {

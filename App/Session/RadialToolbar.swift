@@ -168,12 +168,14 @@ struct RadialToolbar: View {
                        isActive: session.isKeyboardVisible) {
                 session.isKeyboardVisible.toggle()
             }
+            .accessibilityIdentifier(AXID.Ring.keyboard)
         case .modifiers:
             ringButton(systemImage: "command",
                        label: "Modifier Keys",
                        isActive: !session.modifiers.active.isEmpty) {
                 showsModifierRing = true
             }
+            .accessibilityIdentifier(AXID.Ring.modifiers)
         case .shortcuts:
             Menu {
                 SessionShortcutsMenuContent(session: session, onAction: poke)
@@ -184,6 +186,7 @@ struct RadialToolbar: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel("Shortcuts")
+            .accessibilityIdentifier(AXID.Ring.shortcuts)
         case .options:
             Menu {
                 SessionOptionsMenuContent(
@@ -200,12 +203,14 @@ struct RadialToolbar: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .accessibilityLabel("Options")
+            .accessibilityIdentifier(AXID.Ring.options)
         case .modifier(let key):
             modifierButton(key)
         case .key(let key):
             ringButton(systemImage: key.systemImage, label: key.name, isActive: false) {
                 session.keyTap(key.keysym)
             }
+            .accessibilityIdentifier(AXID.Ring.key(String(describing: key)))
         }
     }
 
@@ -258,6 +263,7 @@ struct RadialToolbar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(key.spokenName))
         .accessibilityValue(Text(latch.spokenState))
+        .accessibilityIdentifier(AXID.Ring.modifier(String(describing: key)))
         .accessibilityHint(Text("Tap for the next key, tap again to lock, a third time to release."))
     }
 
@@ -278,6 +284,7 @@ struct RadialToolbar: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close Modifier Keys")
+            .accessibilityIdentifier(AXID.Ring.closeModifiers)
         } else {
             moveHandle(position: position, container: container, margin: margin)
         }
@@ -325,6 +332,7 @@ struct RadialToolbar: View {
         .accessibilityLabel(Text(active.isEmpty ? "Move Controls"
                                  : "Move Controls. Active modifiers: \(active.map(\.spokenName).joined(separator: ", "))"))
         .accessibilityHint(Text("Drag to move the controls."))
+        .accessibilityIdentifier(AXID.Ring.moveHandle)
     }
 
     // MARK: - Idle

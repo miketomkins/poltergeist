@@ -144,8 +144,10 @@ struct SessionView: View {
             HStack(spacing: 12) {
                 Button("Close", action: close)
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier(AXID.Session.endedClose)
                 Button("Retry", action: retry)
                     .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier(AXID.Session.endedRetry)
             }
             .padding(.top, 4)
         }
