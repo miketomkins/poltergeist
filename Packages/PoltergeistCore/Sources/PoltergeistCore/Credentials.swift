@@ -14,6 +14,10 @@ public enum KeychainError: Error, Equatable, Sendable {
 public final class KeychainCredentialStore: CredentialStore {
     private let service: String
 
+    /// Saved passwords stay on this device: they are not restored to another device from a
+    /// backup and are not readable before the first unlock after a restart.
+    static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+
     public init(service: String = "com.miketomkins.poltergeist") {
         self.service = service
     }
@@ -26,10 +30,48 @@ public final class KeychainCredentialStore: CredentialStore {
         ]
     }
 
-    public func password(for screenID: UUID) throws -> String? {
+    /// Lookup query. It deliberately has no accessibility filter so items written by older
+    /// builds are still found before they are migrated.
+    func readQuery(for screenID: UUID) -> [String: Any] {
         var query = baseQuery(for: screenID)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
+        return query
+    }
+
+    func addAttributes(password: String, for screenID: UUID) -> [String: Any] {
+        var attributes = baseQuery(for: screenID)
+        attributes[kSecValueData as String] = Data(password.utf8)
+        attributes[kSecAttrAccessible as String] = Self.accessibility
+        return attributes
+    }
+
+    /// Every generic-password item of this service, whatever class it was saved with.
+    func migrationQuery() -> [String: Any] {
+        return [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service
+        ]
+    }
+
+    func migrationAttributes() -> [String: Any] {
+        return [kSecAttrAccessible as String: Self.accessibility]
+    }
+
+    /// Moves passwords saved by older builds to the this-device-only class. Safe to run on
+    /// every launch; the password data itself is unchanged.
+    @discardableResult
+    public func migrateAccessibility() -> OSStatus {
+        let status = SecItemUpdate(migrationQuery() as CFDictionary,
+                                   migrationAttributes() as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound {
+            StorageProtection.logger.error("Keychain accessibility migration failed with status \(status, privacy: .public)")
+        }
+        return status
+    }
+
+    public func password(for screenID: UUID) throws -> String? {
+        let query = readQuery(for: screenID)
 
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -52,9 +94,7 @@ public final class KeychainCredentialStore: CredentialStore {
         }
         guard let password = password else { return }
 
-        var attributes = baseQuery(for: screenID)
-        attributes[kSecValueData as String] = Data(password.utf8)
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        let attributes = addAttributes(password: password, for: screenID)
         let addStatus = SecItemAdd(attributes as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
             throw KeychainError.unexpectedStatus(addStatus)

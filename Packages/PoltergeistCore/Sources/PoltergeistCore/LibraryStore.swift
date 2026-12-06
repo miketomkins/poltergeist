@@ -9,13 +9,17 @@ public final class LibraryStore {
 
     private let fileURL: URL
     public let thumbnails: ThumbnailStore
+    /// Called with a short description when the library can't be written. It never contains
+    /// library contents (hosts, usernames).
+    private let onSaveFailure: (String) -> Void
 
     private struct Snapshot: Codable {
         var screens: [SavedScreen]
         var groups: [ScreenGroup]
     }
 
-    public init(fileURL: URL? = nil, thumbnails: ThumbnailStore? = nil) {
+    public init(fileURL: URL? = nil, thumbnails: ThumbnailStore? = nil,
+                onSaveFailure: ((String) -> Void)? = nil) {
         if let fileURL = fileURL {
             self.fileURL = fileURL
         } else {
@@ -24,8 +28,13 @@ public final class LibraryStore {
         self.thumbnails = thumbnails
             ?? ThumbnailStore(directory: self.fileURL.deletingLastPathComponent()
                 .appendingPathComponent("Thumbnails", isDirectory: true))
+        self.onSaveFailure = onSaveFailure ?? { message in
+            StorageProtection.logger.error("Library save failed: \(message, privacy: .public)")
+        }
         load()
+        StorageProtection.protectExisting(self.fileURL)
         self.thumbnails.removeOrphans(keeping: Set(screens.map(\.id)))
+        self.thumbnails.protectExistingFiles()
     }
 
     public func upsert(_ screen: SavedScreen) {
@@ -132,9 +141,10 @@ public final class LibraryStore {
             try FileManager.default.createDirectory(at: directory,
                                                     withIntermediateDirectories: true,
                                                     attributes: nil)
-            try data.write(to: fileURL, options: .atomic)
+            try data.write(to: fileURL, options: StorageProtection.writeOptions)
         } catch {
-            // Persistence is best effort; the in-memory state stays authoritative.
+            // The in-memory state stays authoritative; report the failure without contents.
+            onSaveFailure(error.localizedDescription)
         }
     }
 }
