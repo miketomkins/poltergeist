@@ -12,6 +12,8 @@ struct SessionView: View {
     private let onClose: () -> Void
     /// Called each time the session reaches `.connected`, so the library records real connections only.
     private let onConnected: () -> Void
+    /// Called with the host's addresses after a successful connection (saved screens only).
+    private let onAddressesVerified: ([String]) -> Void
 
     @State private var session: RemoteSession?
     @State private var backgroundGrace = BackgroundGrace()
@@ -24,11 +26,14 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(screen: SavedScreen, credentials: CredentialStore, thumbnails: ThumbnailStore?,
-         onConnected: @escaping () -> Void = {}, onClose: @escaping () -> Void) {
+         onConnected: @escaping () -> Void = {},
+         onAddressesVerified: @escaping ([String]) -> Void = { _ in },
+         onClose: @escaping () -> Void) {
         self.screen = screen
         self.credentials = credentials
         self.thumbnails = thumbnails
         self.onConnected = onConnected
+        self.onAddressesVerified = onAddressesVerified
         self.onClose = onClose
         // Read synchronously so the blurred last frame is there on the first frame.
         _connectingThumbnail = State(initialValue: thumbnails.flatMap {
@@ -58,6 +63,23 @@ struct SessionView: View {
                     session?.cancelCredentials()
                 }
             )
+        }
+        .alert(
+            addressChangeTitle,
+            isPresented: addressChangePresented,
+            presenting: session?.addressChange
+        ) { _ in
+            Button("Cancel", role: .cancel) {
+                session?.declineAddressChange()
+            }
+            Button("Send Password") {
+                session?.confirmAddressChange()
+            }
+        } message: { request in
+            Text(AddressTrust.changeMessage(screenName: screen.name,
+                                            previous: request.previous,
+                                            current: request.current,
+                                            computer: computerNoun))
         }
         .onAppear(perform: start)
         .onDisappear(perform: stop)
@@ -177,11 +199,30 @@ struct SessionView: View {
         )
     }
 
+    private var computerNoun: String {
+        screen.os == .mac ? "Mac" : "computer"
+    }
+
+    private var addressChangeTitle: String {
+        screen.os == .mac ? "This Mac's Address Changed" : "This Computer's Address Changed"
+    }
+
+    private var addressChangePresented: Binding<Bool> {
+        Binding(
+            get: { session?.addressChange != nil },
+            // Each button answers the request itself. SwiftUI may clear the binding before it
+            // runs the button's action, so the setter must not answer on its own.
+            set: { _ in }
+        )
+    }
+
     // MARK: - Lifecycle
 
     private func start() {
         if session == nil {
             let newSession = RemoteSession(screen: screen, credentials: credentials)
+            let report = onAddressesVerified
+            newSession.onAddressesVerified = { addresses in report(addresses) }
             session = newSession
             newSession.connect()
         }

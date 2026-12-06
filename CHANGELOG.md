@@ -6,6 +6,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ### Security
 - Saved passwords now stay on this device (Keychain "this device only"), and passwords saved by earlier versions are moved over on launch. The library file and screen thumbnails are written with complete file protection, so they can't be read while the device is locked, and a failed library save is now logged instead of silently ignored ([#30](https://github.com/miketomkins/poltergeist/issues/30)).
+- A saved password is no longer sent automatically when the saved host answers at a different address than at the last successful connection. Poltergeist asks first ("This Mac's Address Changed", with the old and new address); Cancel ends the connection without sending it. An unchanged address connects with no prompt ([#29](https://github.com/miketomkins/poltergeist/issues/29)).
 
 ### Documentation
 - README and architecture notes no longer claim keystrokes are encrypted: only the login exchange is protected, and the session itself is plaintext without Tailscale ([#25](https://github.com/miketomkins/poltergeist/issues/25)).

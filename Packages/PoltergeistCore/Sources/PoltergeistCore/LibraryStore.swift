@@ -76,6 +76,18 @@ public final class LibraryStore {
         save()
     }
 
+    /// Remembers the addresses a saved host resolved to on a successful connection. Replaces
+    /// the previous set (an address the Mac no longer uses shouldn't stay trusted); an empty
+    /// result never wipes what is known.
+    public func recordAddresses(_ addresses: [String], for screenID: UUID) {
+        let normalized = AddressTrust.normalized(addresses)
+        guard !normalized.isEmpty,
+              let index = screens.firstIndex(where: { $0.id == screenID }),
+              screens[index].knownAddresses != normalized else { return }
+        screens[index].knownAddresses = normalized
+        save()
+    }
+
     public func screens(in groupID: UUID?, sortedBy order: LibrarySortOrder = .custom) -> [SavedScreen] {
         order.sorted(screens.filter { $0.groupID == groupID })
     }
