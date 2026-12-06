@@ -4,6 +4,9 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Documentation
+- README and architecture notes no longer claim keystrokes are encrypted: only the login exchange is protected, and the session itself is plaintext without Tailscale ([#25](https://github.com/miketomkins/poltergeist/issues/25)).
+
 ## [0.5.4] - 2026-12-06
 
 TestFlight build 0.5.4, build 202612061558.

@@ -46,7 +46,7 @@ Wire protocol: RFB (RFC 6143) to port 5900, Apple Remote Desktop auth for Macs, 
 
 - Nothing has been compiled yet. The build machine is Linux with no Swift toolchain. CI on a macOS runner or the first Xcode build is the first compile, so expect a round of fixes.
 - Quality ceiling. Standard Screen Sharing is VNC-grade: no audio, no HEVC, laggy for video. That is the accepted trade for no host software.
-- Encryption. Standard Screen Sharing encrypts only login and keystrokes. Use it on the LAN or over Tailscale; never forward port 5900 to the internet.
+- Encryption. The pinned RoyalVNCKit opens a plain TCP socket (`NWParameters(tls: nil, …)`) and implements no session cipher: no TLS, VeNCrypt or RSA-AES security type. Its only crypto is in the handshake (DES challenge/response for VNC password auth, AES-128-ECB for the Apple Remote Desktop credential blob over an unauthenticated Diffie-Hellman exchange). Everything after login, including the screen, keystrokes and clipboard, is plaintext, and an active man-in-the-middle can capture the Mac password and inject input. Use it on a trusted LAN or over Tailscale only; never forward port 5900 to the internet.
 - Keyboard mapping. Command and Option map to Super and Alt keysyms for macOS hosts; international layouts are the usual source of bugs.
 - Local Network permission. Bonjour fails silently when denied; the Library needs a visible denied state.
 - Reconnect. iOS suspends sockets in the background; the session must fail cleanly and reconnect on return.
