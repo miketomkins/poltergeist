@@ -5,6 +5,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Fixed
+- A failed or cancelled connection no longer marks the screen as connected: the card caption, connection count and Last Connected sort now update only when a session actually connects ([#19](https://github.com/miketomkins/poltergeist/issues/19)).
 - Taps on the remote screen were sent as right-clicks on iOS 27, in both Touch and Trackpad mode ([#17](https://github.com/miketomkins/poltergeist/issues/17)).
 
 ### Added

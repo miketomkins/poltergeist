@@ -10,6 +10,8 @@ struct SessionView: View {
     /// Where to keep this Mac's last frame; `nil` for screens that are not saved.
     private let thumbnails: ThumbnailStore?
     private let onClose: () -> Void
+    /// Called each time the session reaches `.connected`, so the library records real connections only.
+    private let onConnected: () -> Void
 
     @State private var session: RemoteSession?
     @State private var backgroundGrace = BackgroundGrace()
@@ -22,10 +24,11 @@ struct SessionView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(screen: SavedScreen, credentials: CredentialStore, thumbnails: ThumbnailStore?,
-         onClose: @escaping () -> Void) {
+         onConnected: @escaping () -> Void = {}, onClose: @escaping () -> Void) {
         self.screen = screen
         self.credentials = credentials
         self.thumbnails = thumbnails
+        self.onConnected = onConnected
         self.onClose = onClose
         // Read synchronously so the blurred last frame is there on the first frame.
         _connectingThumbnail = State(initialValue: thumbnails.flatMap {
@@ -63,6 +66,7 @@ struct SessionView: View {
         }
         .onChange(of: isConnected) { _, connected in
             updateIdleTimer(keepAwake: connected)
+            if connected { onConnected() }
         }
         .onChange(of: session?.remoteClipboardEventCount ?? 0) { _, _ in
             showClipboardToast()
