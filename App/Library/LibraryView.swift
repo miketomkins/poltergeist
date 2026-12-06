@@ -198,6 +198,11 @@ struct LibraryView: View {
                 screen: screen,
                 credentials: credentials,
                 thumbnails: isInLibrary(screen) ? store.thumbnails : nil,
+                onConnected: {
+                    if isInLibrary(screen) {
+                        store.markConnected(screenID: screen.id)
+                    }
+                },
                 onClose: {
                     sessionScreen = nil
                     thumbnailImages.reload(screen.id)
@@ -580,9 +585,8 @@ struct LibraryView: View {
     }
 
     private func connect(_ screen: SavedScreen) {
-        if store.screens.contains(where: { $0.id == screen.id }) {
-            store.markConnected(screenID: screen.id)
-        }
+        // The library records the connection when the session actually connects (see
+        // SessionView's onConnected), not on tap, so failed or cancelled attempts don't count.
         sessionScreen = screen
     }
 
