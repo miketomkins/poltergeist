@@ -14,7 +14,7 @@ struct FramebufferView: UIViewRepresentable {
         uiView.apply(controlMode: session.controlMode,
                      keyboardVisible: session.isKeyboardVisible,
                      framebufferSize: session.framebufferSize,
-                     fitRequest: session.fitRequestCount)
+                     scalingRequest: session.scalingRequest)
     }
 
     static func dismantleUIView(_ uiView: FramebufferCanvasView, coordinator: ()) {
@@ -36,7 +36,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private var trackpadCursor: TrackpadCursor?
     private var controlMode: ControlMode
     private var softKeyboardVisible = false
-    private var lastFitRequest = 0
+    private var lastScalingRequestID = 0
     private var isTornDown = false
     private let hiddenInputView = UIView(frame: .zero)
 
@@ -135,7 +135,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     // MARK: - SwiftUI bridge
 
-    func apply(controlMode: ControlMode, keyboardVisible: Bool, framebufferSize: CGSize, fitRequest: Int) {
+    func apply(controlMode: ControlMode, keyboardVisible: Bool, framebufferSize: CGSize,
+               scalingRequest: ScalingRequest) {
         guard !isTornDown else { return }
 
         syncFramebufferSize(framebufferSize)
@@ -151,10 +152,14 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             layoutCursor()
         }
 
-        if fitRequest != lastFitRequest {
-            lastFitRequest = fitRequest
+        if scalingRequest.id != lastScalingRequestID {
+            lastScalingRequestID = scalingRequest.id
             if var viewport {
-                viewport.reset()
+                switch scalingRequest.scaling {
+                case .fit: viewport.apply(.fit)
+                case .fill: viewport.apply(.fill)
+                case .actualSize: viewport.apply(.actualSize(screenScale: traitCollection.displayScale))
+                }
                 self.viewport = viewport
                 layoutLayers()
             }

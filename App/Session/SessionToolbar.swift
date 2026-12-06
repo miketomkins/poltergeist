@@ -98,43 +98,18 @@ struct SessionToolbar: View {
 
     private var actionsMenu: some View {
         Menu {
-            Picker("Control", selection: $session.controlMode) {
-                Label("Touch", systemImage: "hand.tap").tag(ControlMode.touch)
-                Label("Trackpad", systemImage: "rectangle.and.hand.point.up.left").tag(ControlMode.trackpad)
-            }
-            .disabled(session.isObserveOnly)
-
-            Button {
-                session.requestFit()
-            } label: {
-                Label("Fit to Screen", systemImage: "arrow.down.right.and.arrow.up.left")
-            }
-
-            Button {
-                onFloat()
-            } label: {
-                Label("Floating Controls", systemImage: "circle.grid.cross")
-            }
-
-            if let text = session.remoteClipboardText {
-                Section("Remote clipboard") {
-                    Text(text.count > 60 ? String(text.prefix(60)) + "..." : text)
-                }
-            }
-
-            Divider()
-
-            Button(role: .destructive) {
-                onDisconnect()
-            } label: {
-                Label("Disconnect", systemImage: "xmark.circle")
-            }
+            SessionOptionsMenuContent(
+                session: session,
+                toolbarStyle: .docked,
+                onToolbarStyle: { style in if style == .floating { onFloat() } },
+                onDisconnect: onDisconnect
+            )
         } label: {
             Image(systemName: "ellipsis.circle")
                 .font(.title3)
                 .frame(minWidth: 34, minHeight: 34)
         }
-        .accessibilityLabel(Text("Actions"))
+        .accessibilityLabel(Text("Options"))
     }
 }
 

@@ -5,9 +5,11 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Added
+- Session ring rework: the ring is always on screen and shrinks and dims when idle (first touch only wakes it); modifier and editing keys swap into the ring in place; an Options menu holds clipboard, cursor mode, scaling (Fit, Fill, Actual Size), Control or Observe, toolbar style and Close Connection; a Shortcuts menu sends special keys, function keys and common macOS shortcuts; the ring can be dragged and remembers its position ([#7](https://github.com/miketomkins/poltergeist/issues/7)).
 - Library card grid: each saved Mac shows its last frame (or a gradient if it has never connected), with a Grid/List layout and Name, Last Connected, Connection Count or Custom Order sorting that persist across launches. The connecting screen now shows the blurred last frame ([#6](https://github.com/miketomkins/poltergeist/issues/6)).
 
 ### Changed
+- Library cards say "Just now" instead of "in 0s" right after connecting.
 - Connecting screen shows the Mac's name, a progress ring, the connection status and a Cancel pill; empty states share one short pattern, and Screen Sharing setup moved to a help sheet ([#9](https://github.com/miketomkins/poltergeist/issues/9)).
 - Connection editor and sign-in sheet restyled with grouped icon rows and round close and confirm buttons ([#8](https://github.com/miketomkins/poltergeist/issues/8)).
 
