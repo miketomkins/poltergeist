@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
 """Throwaway RFB 3.8 server for testing Poltergeist end to end in the simulator.
 
-No authentication, a static 1440x900 desktop-like framebuffer, raw encoding only.
+No authentication by default (pass "vnc-auth" to ask for a VNC password and accept any),
+a static 1440x900 desktop-like framebuffer, raw encoding only.
 Every KeyEvent, PointerEvent and ClientCutText is appended to a JSON-lines log so a test
 can assert exactly which keysyms / button masks the app sent. Binds 127.0.0.1 only.
 
-Usage: python3 fake_rfb.py [port=5901] [log=rfb-events.jsonl]
+Usage: python3 fake_rfb.py [port=5901] [log=rfb-events.jsonl] [vnc-auth]
 Run it as a background process; add a screen in the app with host 127.0.0.1 and this port.
 """
-import json, socket, struct, sys, threading, time
+import json, os, socket, struct, sys, threading, time
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 5901
 LOG = sys.argv[2] if len(sys.argv) > 2 else "rfb-events.jsonl"
+# Third argument "vnc-auth": ask for a VNC password and log "auth-response" when one arrives.
+VNC_AUTH = len(sys.argv) > 3 and sys.argv[3] == "vnc-auth"
 W, H = 1440, 900
 
 
@@ -64,8 +67,15 @@ def handle(conn):
     cache = {}
     conn.sendall(b"RFB 003.008\n")
     recv_exact(conn, 12)
-    conn.sendall(bytes([1, 1]))          # one security type: None
-    recv_exact(conn, 1)
+    if VNC_AUTH:
+        conn.sendall(bytes([1, 2]))      # one security type: VNC Authentication
+        recv_exact(conn, 1)
+        conn.sendall(os.urandom(16))     # challenge
+        recv_exact(conn, 16)             # DES response; any password is accepted
+        log({"event": "auth-response"})
+    else:
+        conn.sendall(bytes([1, 1]))      # one security type: None
+        recv_exact(conn, 1)
     conn.sendall(struct.pack(">I", 0))   # SecurityResult OK
     recv_exact(conn, 1)                  # ClientInit
     name = b"Fake Mac"

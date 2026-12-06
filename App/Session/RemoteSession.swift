@@ -21,6 +21,14 @@ struct CredentialRequest: Identifiable, Equatable {
     let errorMessage: String?
 }
 
+/// Asks the user before the saved password goes to a host whose address changed (#29).
+struct AddressChangeRequest: Identifiable, Equatable {
+    let id = UUID()
+    let previous: [String]
+    /// Nil when the host's current address couldn't be looked up.
+    let current: [String]?
+}
+
 /// Wraps one RoyalVNCKit connection (and its reconnect attempts) for a saved screen.
 /// Every engine callback is hopped onto the main actor before it touches this object.
 @MainActor
@@ -45,6 +53,8 @@ final class RemoteSession {
     private(set) var cursorPosition: CGPoint = .zero
     /// Pending credential prompt, if the engine is waiting for the user.
     private(set) var credentialRequest: CredentialRequest?
+    /// Pending "address changed" question; the saved password is held back until answered.
+    private(set) var addressChange: AddressChangeRequest?
     /// Most recent clipboard text received from the remote computer.
     private(set) var remoteClipboardText: String?
     /// Increments every time remote clipboard text arrives, so views can react to repeats.
@@ -86,10 +96,21 @@ final class RemoteSession {
     @ObservationIgnored var onFramebufferUpdate: (@MainActor (CGRect) -> Void)?
     /// Called on the main actor when the remote cursor shape changes.
     @ObservationIgnored var onCursorUpdate: (@MainActor () -> Void)?
+    /// Called once per successful connection with the addresses the host resolved to, so the
+    /// library can remember them for the next address check.
+    @ObservationIgnored var onAddressesVerified: (@MainActor ([String]) -> Void)?
 
     // MARK: Private
 
     private let credentials: any CredentialStore
+    private let resolver: any HostResolving
+    /// Addresses from the last successful connection. Starts from the library and follows
+    /// connections made in this session, so a Retry compares against the latest.
+    @ObservationIgnored private var knownAddresses: [String]
+    @ObservationIgnored private var resolutionTask: Task<[String]?, Never>?
+    /// Identifies the stored-password request waiting on the address check.
+    @ObservationIgnored private var storedPasswordRequestID = 0
+    @ObservationIgnored private var pendingStoredPassword: String?
     @ObservationIgnored private var connection: VNCConnection?
     @ObservationIgnored private var engineDelegate: EngineDelegate?
     @ObservationIgnored private var attemptID = 0
@@ -110,9 +131,16 @@ final class RemoteSession {
     @ObservationIgnored private var lastSentClipboardText: String?
     @ObservationIgnored private var pasteboardObserver: NSObjectProtocol?
 
-    init(screen: SavedScreen, credentials: any CredentialStore) {
+    /// How long the address lookup may hold back the saved password before it counts as
+    /// "couldn't be checked".
+    private static let resolutionTimeout: TimeInterval = 3
+
+    init(screen: SavedScreen, credentials: any CredentialStore,
+         resolver: any HostResolving = SystemHostResolver()) {
         self.screen = screen
         self.credentials = credentials
+        self.resolver = resolver
+        self.knownAddresses = screen.knownAddresses
         self.controlMode = screen.controlMode
         self.isObserveOnly = screen.observeOnly
     }
@@ -136,6 +164,7 @@ final class RemoteSession {
     func disconnect(message: String? = nil) {
         answerPendingCredential(with: nil)
         credentialRequest = nil
+        clearAddressChange()
         dragModifiers = []
 
         guard let connection else {
@@ -162,6 +191,8 @@ final class RemoteSession {
         pasteboardObserver = nil
         onFramebufferUpdate = nil
         onCursorUpdate = nil
+        onAddressesVerified = nil
+        resolutionTask?.cancel()
     }
 
     func requestFit() {
@@ -190,6 +221,21 @@ final class RemoteSession {
         usedStoredPassword = false
         state = .connecting
         answerPendingCredential(with: credential)
+    }
+
+    /// The user trusts the changed address: send the saved password.
+    func confirmAddressChange() {
+        guard addressChange != nil, let stored = pendingStoredPassword else { return }
+        addressChange = nil
+        pendingStoredPassword = nil
+        sendStoredPassword(stored)
+    }
+
+    /// The user doesn't trust the changed address: the saved password is never sent and the
+    /// connection ends.
+    func declineAddressChange() {
+        guard addressChange != nil else { return }
+        disconnect(message: "Connection cancelled because \(screen.name)'s address changed. The saved password was not sent.")
     }
 
     func cancelCredentials() {
@@ -365,8 +411,20 @@ final class RemoteSession {
         passwordToPersist = nil
         shouldPersistPassword = nil
         credentialRequest = nil
+        clearAddressChange()
         dragModifiers = []
         state = .connecting
+
+        // Look the host up alongside the engine, so the answer is usually ready by the time a
+        // saved password is needed. The engine itself still connects by name.
+        let resolver = self.resolver
+        let lookupHost = screen.host
+        let lookupPort = screen.port
+        let timeout = Self.resolutionTimeout
+        resolutionTask?.cancel()
+        resolutionTask = Task.detached {
+            await resolver.resolve(host: lookupHost, port: lookupPort, timeout: timeout)
+        }
 
         let port = UInt16(clamping: screen.port)
         let inputMode: VNCConnection.Settings.InputMode = screen.observeOnly
@@ -412,8 +470,10 @@ final class RemoteSession {
             guard !userRequestedDisconnect else { return }
             wasConnectedThisAttempt = true
             credentialRequest = nil
+            clearAddressChange()
             state = .connected
             persistPasswordChoice()
+            reportVerifiedAddresses()
         case .disconnecting:
             break
         case .disconnected:
@@ -437,13 +497,10 @@ final class RemoteSession {
             allowStoredPassword = false
             let stored = (try? credentials.password(for: screen.id)) ?? nil
             if let stored, !stored.isEmpty, !(requiresUsername && username.isEmpty) {
-                credentialsSupplied = true
-                usedStoredPassword = true
-                if requiresUsername {
-                    completion(VNCUsernamePasswordCredential(username: username, password: stored))
-                } else {
-                    completion(VNCPasswordCredential(password: stored))
-                }
+                // Hold the saved password until the address check says where it would go.
+                pendingCredentialCompletion = completion
+                pendingRequiresUsername = requiresUsername
+                checkAddressThenSend(stored, attemptID: attemptID)
                 return
             }
         }
@@ -455,6 +512,61 @@ final class RemoteSession {
                                               suggestedUsername: username,
                                               errorMessage: nextPromptError)
         nextPromptError = nil
+    }
+
+    // MARK: - Address check (#29)
+
+    private func checkAddressThenSend(_ stored: String, attemptID: Int) {
+        storedPasswordRequestID += 1
+        let requestID = storedPasswordRequestID
+        let known = knownAddresses
+        let lookup = resolutionTask
+        Task { @MainActor [weak self] in
+            let resolved = await lookup?.value
+            guard let self,
+                  attemptID == self.attemptID,
+                  requestID == self.storedPasswordRequestID,
+                  self.pendingCredentialCompletion != nil,
+                  !self.userRequestedDisconnect else { return }
+            switch AddressTrust.decision(known: known, resolved: resolved) {
+            case .sendSavedPassword:
+                self.sendStoredPassword(stored)
+            case .ask(let previous, let current):
+                self.pendingStoredPassword = stored
+                self.addressChange = AddressChangeRequest(previous: previous, current: current)
+            }
+        }
+    }
+
+    private func sendStoredPassword(_ stored: String) {
+        guard pendingCredentialCompletion != nil else { return }
+        credentialsSupplied = true
+        usedStoredPassword = true
+        let username = enteredUsername ?? screen.username
+        if pendingRequiresUsername {
+            answerPendingCredential(with: VNCUsernamePasswordCredential(username: username, password: stored))
+        } else {
+            answerPendingCredential(with: VNCPasswordCredential(password: stored))
+        }
+    }
+
+    private func clearAddressChange() {
+        addressChange = nil
+        pendingStoredPassword = nil
+        storedPasswordRequestID += 1
+    }
+
+    /// After a successful connection, remembers where the host was so the next connection can
+    /// tell if it moved. A failed lookup leaves the remembered addresses alone.
+    private func reportVerifiedAddresses() {
+        let attemptID = self.attemptID
+        let lookup = resolutionTask
+        Task { @MainActor [weak self] in
+            guard let resolved = await lookup?.value, !resolved.isEmpty,
+                  let self, attemptID == self.attemptID, self.state == .connected else { return }
+            self.knownAddresses = AddressTrust.normalized(resolved)
+            self.onAddressesVerified?(resolved)
+        }
     }
 
     fileprivate func engineFramebufferChanged(_ framebuffer: VNCFramebuffer, attemptID: Int) {
@@ -495,6 +607,7 @@ final class RemoteSession {
         engineDelegate = nil
         pendingCredentialCompletion = nil
         credentialRequest = nil
+        clearAddressChange()
         dragModifiers = []
         image = nil
 

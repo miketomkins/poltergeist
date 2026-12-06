@@ -203,6 +203,11 @@ struct LibraryView: View {
                         store.markConnected(screenID: screen.id)
                     }
                 },
+                onAddressesVerified: { addresses in
+                    if isInLibrary(screen) {
+                        store.recordAddresses(addresses, for: screen.id)
+                    }
+                },
                 onClose: {
                     sessionScreen = nil
                     thumbnailImages.reload(screen.id)

@@ -22,6 +22,8 @@ For flows that connect, start the fake VNC server in the background. It has no a
 python3 scripts/qa/fake_rfb.py 5901 /tmp/rfb-events.jsonl &
 ```
 
+Flow 05 runs it with a third argument, `vnc-auth`, so the server asks for a password and logs `auth-response` when one arrives.
+
 Stop it when the run ends.
 
 ## Rules for the agent
@@ -59,3 +61,4 @@ A slug is the name in lowercase, with each run of non-alphanumeric characters re
 2. [02-connect-and-keys.md](02-connect-and-keys.md): connect to the fake server, ring modifiers and keys
 3. [03-connection-failure.md](03-connection-failure.md): an unreachable host, the error screen, Retry and Close
 4. [04-appearance-sweep.md](04-appearance-sweep.md): dark, light and the largest text size on the main screens
+5. [05-address-change.md](05-address-change.md): the saved password is held back behind an alert when the host's address changed

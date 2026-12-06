@@ -46,6 +46,8 @@ The Xcode project is generated from `project.yml` and is not checked in. `App/In
 2. Use the Mac account short name as the username in Poltergeist, together with that account's password.
 3. Alternatively, leave the username blank and use a VNC password, if you have set one in the Screen Sharing options.
 
+Give the Mac a stable address: a Tailscale MagicDNS name, or a DHCP reservation on your router. Poltergeist remembers the address a saved host had at the last successful connection. If the host later answers somewhere else, it asks before sending the saved password ("This Mac's Address Changed"), and Cancel ends the connection without sending it. This catches an address that moved to another device; it can't tell a different machine at the same IP address, and real server identity checks need an encrypted connection, which the engine doesn't support yet.
+
 On the first launch iOS asks for Local Network access. Allow it, or Nearby discovery and local connections will not work. You can change this later in Settings > Poltergeist.
 
 ## Tailscale

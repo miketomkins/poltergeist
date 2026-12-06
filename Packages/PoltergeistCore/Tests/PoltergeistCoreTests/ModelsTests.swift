@@ -29,6 +29,25 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(decoded, screen)
     }
 
+    func testKnownAddressesRoundTrip() throws {
+        let screen = SavedScreen(name: "Mac", host: "mac.example", knownAddresses: ["100.71.4.12", "fd7a::1"])
+        let data = try JSONEncoder().encode(screen)
+        let decoded = try JSONDecoder().decode(SavedScreen.self, from: data)
+        XCTAssertEqual(decoded.knownAddresses, ["100.71.4.12", "fd7a::1"])
+        XCTAssertEqual(SavedScreen(name: "New", host: "h").knownAddresses, [])
+    }
+
+    func testLibraryWithoutKnownAddressesStillDecodes() throws {
+        // A 0.6 library entry: no knownAddresses key.
+        let json = """
+        {"id":"\(UUID().uuidString)","name":"Old","host":"old.local","port":5900,"os":"mac",
+         "username":"","controlMode":"touch","observeOnly":false,"sortIndex":0,"connectionCount":3}
+        """
+        let decoded = try JSONDecoder().decode(SavedScreen.self, from: Data(json.utf8))
+        XCTAssertEqual(decoded.knownAddresses, [])
+        XCTAssertEqual(decoded.connectionCount, 3)
+    }
+
     func testScreenGroupCodableRoundTrip() throws {
         let group = ScreenGroup(name: "Office", sortIndex: 2)
         let data = try JSONEncoder().encode(group)

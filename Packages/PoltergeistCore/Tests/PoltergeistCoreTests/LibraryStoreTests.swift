@@ -82,6 +82,24 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertEqual(store.screens.count, 1)
     }
 
+    func testRecordAddressesReplacesAndPersists() {
+        let url = makeTempFileURL()
+        let store = LibraryStore(fileURL: url)
+        let screen = SavedScreen(name: "A", host: "a.local", knownAddresses: ["10.0.0.1"])
+        store.upsert(screen)
+        store.recordAddresses(["10.0.0.9", "10.0.0.9", "FD00::1"], for: screen.id)
+        XCTAssertEqual(store.screens.first?.knownAddresses, ["10.0.0.9", "fd00::1"])
+        // Empty results never wipe what is known.
+        store.recordAddresses([], for: screen.id)
+        XCTAssertEqual(store.screens.first?.knownAddresses, ["10.0.0.9", "fd00::1"])
+        // Unknown ids are ignored.
+        store.recordAddresses(["1.2.3.4"], for: UUID())
+        XCTAssertEqual(store.screens.count, 1)
+
+        let reloaded = LibraryStore(fileURL: url)
+        XCTAssertEqual(reloaded.screens.first?.knownAddresses, ["10.0.0.9", "fd00::1"])
+    }
+
     func testPersistenceAcrossInstances() {
         let url = makeTempFileURL()
         let group = ScreenGroup(name: "G", sortIndex: 3)

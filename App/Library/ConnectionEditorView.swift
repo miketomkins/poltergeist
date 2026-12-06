@@ -216,6 +216,10 @@ struct ConnectionEditorView: View {
 
         var screen = draft
         screen.name = trimmedName
+        if trimmedHost.caseInsensitiveCompare(draft.host.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
+            // A host the user typed in themselves is a new trust decision, not a moved Mac.
+            screen.knownAddresses = []
+        }
         screen.host = trimmedHost
         screen.port = port
         screen.os = os
