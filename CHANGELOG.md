@@ -5,6 +5,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Fixed
+- Connection errors now read as one plain sentence: refused ("Screen Sharing isn’t answering on port N…"), timed out, unreachable, unknown host, and a session the Mac ended. They no longer show raw network error codes ([#20](https://github.com/miketomkins/poltergeist/issues/20)).
 - A failed or cancelled connection no longer marks the screen as connected: the card caption, connection count and Last Connected sort now update only when a session actually connects ([#19](https://github.com/miketomkins/poltergeist/issues/19)).
 - Taps on the remote screen were sent as right-clicks on iOS 27, in both Touch and Trackpad mode ([#17](https://github.com/miketomkins/poltergeist/issues/17)).
 

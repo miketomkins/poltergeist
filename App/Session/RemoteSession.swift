@@ -606,11 +606,52 @@ final class RemoteSession {
                 ? "The remote computer ended the session."
                 : "The connection was closed before it was ready."
         }
-        let detail = Self.describe(error)
-        if wasConnected {
-            return "The connection was lost. \(detail)"
+        let chain = Self.errorChain(error)
+        return ConnectionFailureMessage.text(
+            for: Self.failureKind(chain),
+            host: screen.host,
+            port: screen.port,
+            wasConnected: wasConnected,
+            detail: Self.describe(chain.last ?? error)
+        )
+    }
+
+    /// The engine wraps network errors (VNCError → ConnectionError → NWError); returns
+    /// the error and everything it wraps, outermost first.
+    private static func errorChain(_ error: Error) -> [Error] {
+        var chain: [Error] = [error]
+        var current: Error? = error
+        while let next = current.flatMap(underlying) {
+            chain.append(next)
+            current = next
         }
-        return "Could not connect to \(screen.host). \(detail)"
+        return chain
+    }
+
+    private static func underlying(_ error: Error) -> Error? {
+        if let vncError = error as? VNCError, case .connection(let connectionError) = vncError {
+            return connectionError
+        }
+        if let connectionError = error as? VNCError.ConnectionError {
+            switch connectionError {
+            case .failed(let inner), .closedDuringHandshake(_, let inner): return inner
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    private static func failureKind(_ chain: [Error]) -> ConnectionFailureKind {
+        let kind = ConnectionFailureKind.classify(chain)
+        guard kind == .other else { return kind }
+        // A bare close from the engine (no network error underneath) means the other side hung up.
+        if let last = chain.last as? VNCError.ConnectionError {
+            switch last {
+            case .closed, .closedDuringHandshake(_, nil): return .closedByRemote
+            default: break
+            }
+        }
+        return .other
     }
 
     private static func describe(_ error: Error) -> String {
