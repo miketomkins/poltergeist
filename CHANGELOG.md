@@ -4,6 +4,10 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-06
+
+TestFlight build 0.5.4, build 202612061558.
+
 ### Fixed
 - Connection errors now read as one plain sentence: refused ("Screen Sharing isn’t answering on port N…"), timed out, unreachable, unknown host, and a session the Mac ended. They no longer show raw network error codes ([#20](https://github.com/miketomkins/poltergeist/issues/20)).
 - A failed or cancelled connection no longer marks the screen as connected: the card caption, connection count and Last Connected sort now update only when a session actually connects ([#19](https://github.com/miketomkins/poltergeist/issues/19)).
