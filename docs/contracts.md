@@ -102,7 +102,7 @@ public struct TrackpadCursor: Equatable, Sendable {
 
 ## Area B: App/Session (app target sources)
 
-Depends on PoltergeistCore and RoyalVNCKit (pinned at revision 090b96eddeee183e9fec293c5cd881d302a4349d;
+Depends on PoltergeistCore and RoyalVNCKit (from the fork github.com/miketomkins/royalvnc, pinned at revision 090b96eddeee183e9fec293c5cd881d302a4349d;
 read-only reference checkout at /home/claude/ref/royalvnc, read USAGE.md and Sources/RoyalVNCKit/SDK first).
 RoyalVNCKit is wrapped behind `RemoteSession` so the engine can be replaced later. Nothing outside App/Session imports RoyalVNCKit.
 

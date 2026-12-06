@@ -4,6 +4,9 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+- The VNC engine (RoyalVNCKit) now comes from Poltergeist's own fork, [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc), pinned to the same revision as before, so engine security fixes can land there. No behavior change ([#27](https://github.com/miketomkins/poltergeist/issues/27)).
+
 ## [0.7.0] - 2026-12-06
 
 TestFlight build 0.7.0, build 202612062125.

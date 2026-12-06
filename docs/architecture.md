@@ -7,7 +7,7 @@ Scoped on 2026-12-03: personal use, not a commercial product. An iPhone and iPad
 | layer | choice | why |
 | --- | --- | --- |
 | app | SwiftUI on iOS and iPadOS 17, UIKit for the framebuffer view | gestures, hardware keyboard and pointer input need UIKit; everything else is forms and lists |
-| protocol engine | RoyalVNCKit (MIT), pinned by revision 090b96e | implements RFB plus Apple Remote Desktop authentication, so no protocol reverse engineering. Upstream was archived on 2026-10-05, so it is wrapped behind `RemoteSession` and can be forked or replaced |
+| protocol engine | RoyalVNCKit (MIT), from the fork [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc), pinned by revision 090b96e | implements RFB plus Apple Remote Desktop authentication, so no protocol reverse engineering. Upstream was archived on 2026-10-05, so Poltergeist depends on its own fork and wraps it behind `RemoteSession` so it can still be replaced |
 | core logic | local Swift package `PoltergeistCore` | models, persistence, keysyms, modifier latching, viewport and trackpad math, all unit testable without a device |
 | persistence | one JSON file in Application Support | two small tables; a database would be overhead |
 | secrets | iOS Keychain, generic password per screen | passwords never touch the JSON file |
@@ -50,7 +50,7 @@ Wire protocol: RFB (RFC 6143) to port 5900, Apple Remote Desktop auth for Macs, 
 - Keyboard mapping. Command and Option map to Super and Alt keysyms for macOS hosts; international layouts are the usual source of bugs.
 - Local Network permission. Bonjour fails silently when denied; the Library needs a visible denied state.
 - Reconnect. iOS suspends sockets in the background; the session must fail cleanly and reconnect on return.
-- Archived dependency. RoyalVNCKit will not get fixes upstream. Fork it under your account before depending on it long term.
+- Archived dependency. RoyalVNCKit will not get fixes upstream, so Poltergeist depends on the fork [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc) (MIT license and Royal Apps attribution kept). Fork policy: `project.yml` always pins an exact fork revision, never a branch; the first pin is the unchanged upstream revision `090b96e`; engine fixes (for example security-type policy or clipboard behavior) are committed to the fork, and each Poltergeist PR that moves the pin links the fork commits it picks up.
 - Retina framebuffers. A 5K Mac sends a lot of pixels; full-frame CGImage redraws may need to become region updates or Metal later.
 
 ## Build order
