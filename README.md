@@ -50,7 +50,9 @@ On the first launch iOS asks for Local Network access. Allow it, or Nearby disco
 
 ## Tailscale
 
-A Tailscale MagicDNS name works as the host, for example `my-mac.your-tailnet.ts.net`. WireGuard already encrypts the path between your devices. Plain Screen Sharing only encrypts the login and your keystrokes, so do not expose port 5900 to the internet. Reach your Mac over Tailscale or a trusted local network instead.
+A Tailscale MagicDNS name works as the host, for example `my-mac.your-tailnet.ts.net`. WireGuard already encrypts the path between your devices.
+
+Without Tailscale, the connection itself is not encrypted. Poltergeist protects only the password exchange during login; after that, the screen, your keystrokes and the clipboard travel in plaintext, and anyone positioned in the middle of the network could capture the Mac password or send input of their own. Use Poltergeist only over Tailscale or a trusted local network, and never forward port 5900 to the internet.
 
 ## Repository layout
 
