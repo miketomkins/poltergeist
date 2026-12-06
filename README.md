@@ -84,4 +84,4 @@ TestFlight builds are uploaded from an up-to-date, clean `main`. The build numbe
 
 ## Acknowledgements
 
-The VNC protocol engine is [RoyalVNCKit](https://github.com/royalapplications/royalvnc) from Royal Apps, used under the MIT license. The upstream repository is archived, so Poltergeist pins it by exact revision in `project.yml`. RoyalVNCKit is only imported inside `App/Session`, so the engine can be swapped later.
+The VNC protocol engine is [RoyalVNCKit](https://github.com/royalapplications/royalvnc) from Royal Apps, used under the MIT license. The upstream repository is archived, so Poltergeist builds it from its own fork, [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc), pinned by exact revision in `project.yml`. RoyalVNCKit is only imported inside `App/Session`, so the engine can be swapped later.

@@ -11,7 +11,7 @@ packages:
   PoltergeistCore:
     path: Packages/PoltergeistCore
   RoyalVNCKit:
-    url: https://github.com/royalapplications/royalvnc.git
+    url: https://github.com/miketomkins/royalvnc.git
     revision: 090b96eddeee183e9fec293c5cd881d302a4349d
 
 settings:
@@ -79,7 +79,7 @@ targets:
         # The only place the app version is set. Bump it in every PR that changes
         # the app (patch for fixes, minor for features). The upload script sets
         # CURRENT_PROJECT_VERSION to a UTC timestamp for each TestFlight build.
-        MARKETING_VERSION: "0.7.0"
+        MARKETING_VERSION: "0.7.1"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6JD5Q2TT55
