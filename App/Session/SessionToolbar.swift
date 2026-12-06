@@ -59,6 +59,7 @@ struct SessionToolbar: View {
                     }
                     .buttonStyle(KeyCapButtonStyle(isHighlighted: false))
                     .accessibilityLabel(Text(key.label))
+                    .accessibilityIdentifier(AXID.Toolbar.key(String(describing: key)))
                 }
             }
             .padding(.vertical, 2)
@@ -77,6 +78,7 @@ struct SessionToolbar: View {
         }
         .buttonStyle(KeyCapButtonStyle(isHighlighted: session.isKeyboardVisible))
         .accessibilityLabel(Text(session.isKeyboardVisible ? "Hide keyboard" : "Show keyboard"))
+        .accessibilityIdentifier(AXID.Toolbar.keyboard)
     }
 
     private var pasteButton: some View {
@@ -92,6 +94,7 @@ struct SessionToolbar: View {
         .controlSize(.small)
         .tint(Color.gray)
         .accessibilityLabel(Text("Paste to remote clipboard"))
+        .accessibilityIdentifier(AXID.Toolbar.paste)
     }
 
     // MARK: - Actions
@@ -110,6 +113,7 @@ struct SessionToolbar: View {
                 .frame(minWidth: 34, minHeight: 34)
         }
         .accessibilityLabel(Text("Options"))
+        .accessibilityIdentifier(AXID.Toolbar.options)
     }
 }
 
@@ -130,6 +134,7 @@ struct ModifierKeyButton: View {
         .buttonStyle(KeyCapButtonStyle(isHighlighted: isActive))
         .accessibilityLabel(Text(accessibilityName))
         .accessibilityValue(Text(accessibilityState))
+        .accessibilityIdentifier(AXID.Toolbar.modifier(String(describing: key)))
     }
 
     private var isActive: Bool {

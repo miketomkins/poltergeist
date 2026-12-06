@@ -70,6 +70,7 @@ struct ScreenCard: View {
                     .buttonStyle(.plain)
                     .padding(6)
                     .accessibilityLabel("Save \(name)")
+                    .accessibilityIdentifier(AXID.Library.saveNearby(name))
                 }
             }
             // The tile is a picture; keep its badges from growing with body text.

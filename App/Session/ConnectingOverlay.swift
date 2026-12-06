@@ -39,6 +39,7 @@ struct ConnectingOverlay: View {
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 18)
+                .accessibilityIdentifier(AXID.Session.connectingCancel)
             }
             .foregroundStyle(.white)
             .padding(32)

@@ -1,0 +1,61 @@
+# Agent QA flows
+
+Short, written test flows that a coding agent (Hermes, Claude Code, Codex) runs in the iOS Simulator with [AXe](https://github.com/cameroncooke/AXe). Each flow ends with a verdict of **PASS** or **FAIL**, backed by screenshots and, for live sessions, the fake server's event log.
+
+The flows find the bugs. Fixes go through the normal workflow: issue, branch, PR.
+
+## Setup (once per run)
+
+```sh
+brew install cameroncooke/axe/axe            # once
+U=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print([d["udid"] for r in json.load(sys.stdin)["devices"].values() for d in r][0])')
+xcodegen generate
+xcodebuild -project Poltergeist.xcodeproj -scheme Poltergeist -destination "id=$U" \
+  -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build -quiet
+xcrun simctl install $U build/dd/Build/Products/Debug-iphonesimulator/Poltergeist.app
+xcrun simctl launch $U com.miketomkins.poltergeist
+```
+
+For flows that connect, start the fake VNC server in the background. It has no authentication, binds to 127.0.0.1 only, and logs every key, pointer and clipboard event as JSON lines:
+
+```sh
+python3 scripts/qa/fake_rfb.py 5901 /tmp/rfb-events.jsonl &
+```
+
+Stop it when the run ends.
+
+## Rules for the agent
+
+- Tap by identifier: `axe tap --id <id> --wait-timeout 5 --udid $U`. Use a label only where the table below has no ID (system alerts, menu items).
+- Inspect the screen with `axe describe-ui --udid $U`. `AXUniqueId` is the identifier.
+- Take a screenshot at every **Check** step: `xcrun simctl io $U screenshot <run-dir>/<flow>-<step>.png`. Look at each one before writing a verdict.
+- On a live session, assert from the event log, not from screenshots: keysyms with their down/up order, and pointer events.
+- A single tap on the remote canvas should send a left click (pointer button mask 1, then 0). Before #17, every tap went out as a right click (mask 4).
+- Report each flow as `PASS` or `FAIL: <step> expected <x>, saw <y>`, with its screenshots. File each real bug as its own `bug` issue.
+
+## Identifier table
+
+| Area | ID |
+|---|---|
+| Library toolbar | `library.new-screen`, `library.groups`, `library.display` |
+| Empty library | `action.add-screen`, `action.how-to-turn-on-screen-sharing` |
+| Saved screen (card or row) | `screen.<name-slug>` (for example `screen.fake-mac`) |
+| Nearby Mac | `nearby.<name-slug>`, `nearby.<name-slug>.save` |
+| Sheets | `sheet.close`, `sheet.confirm` |
+| Text fields | `field.name`, `field.host`, `field.port`, `field.username`, `field.password` |
+| Pickers | `picker.operating-system`, `picker.group`, `picker.control-mode` |
+| Toggles | `toggle.observe-only`, `toggle.save-password` |
+| Action rows | `action.remove-saved-password` |
+| Connecting overlay | `session.connecting.cancel` |
+| Failed session | `session.ended.close`, `session.ended.retry` |
+| Floating ring | `ring.move`, `ring.keyboard`, `ring.modifiers`, `ring.shortcuts`, `ring.options`, `ring.modifiers.close`, `ring.modifier.<shift/control/option/command>`, `ring.key.<tab/returnkey/delete/space>` |
+| Docked toolbar | `toolbar.keyboard`, `toolbar.paste`, `toolbar.options`, `toolbar.modifier.<key>`, `toolbar.key.<key>` |
+
+A slug is the name in lowercase, with each run of non-alphanumeric characters replaced by `-`. So "Mike’s Mac mini" becomes `mike-s-mac-mini`. All IDs are defined in `App/Shared/AccessibilityIDs.swift`.
+
+## Flows
+
+1. [01-add-screen.md](01-add-screen.md): editor validation and saving a screen
+2. [02-connect-and-keys.md](02-connect-and-keys.md): connect to the fake server, ring modifiers and keys
+3. [03-connection-failure.md](03-connection-failure.md): an unreachable host, the error screen, Retry and Close
+4. [04-appearance-sweep.md](04-appearance-sweep.md): dark, light and the largest text size on the main screens
