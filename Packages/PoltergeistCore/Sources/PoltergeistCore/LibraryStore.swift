@@ -8,19 +8,24 @@ public final class LibraryStore {
     public private(set) var groups: [ScreenGroup] = []
 
     private let fileURL: URL
+    public let thumbnails: ThumbnailStore
 
     private struct Snapshot: Codable {
         var screens: [SavedScreen]
         var groups: [ScreenGroup]
     }
 
-    public init(fileURL: URL? = nil) {
+    public init(fileURL: URL? = nil, thumbnails: ThumbnailStore? = nil) {
         if let fileURL = fileURL {
             self.fileURL = fileURL
         } else {
             self.fileURL = LibraryStore.defaultFileURL()
         }
+        self.thumbnails = thumbnails
+            ?? ThumbnailStore(directory: self.fileURL.deletingLastPathComponent()
+                .appendingPathComponent("Thumbnails", isDirectory: true))
         load()
+        self.thumbnails.removeOrphans(keeping: Set(screens.map(\.id)))
     }
 
     public func upsert(_ screen: SavedScreen) {
@@ -34,6 +39,7 @@ public final class LibraryStore {
 
     public func delete(screenID: UUID) {
         screens.removeAll { $0.id == screenID }
+        thumbnails.delete(for: screenID)
         save()
     }
 
@@ -57,17 +63,12 @@ public final class LibraryStore {
     public func markConnected(screenID: UUID, at date: Date = Date()) {
         guard let index = screens.firstIndex(where: { $0.id == screenID }) else { return }
         screens[index].lastConnectedAt = date
+        screens[index].connectionCount += 1
         save()
     }
 
-    public func screens(in groupID: UUID?) -> [SavedScreen] {
-        let matching = screens.filter { $0.groupID == groupID }
-        return matching.sorted { lhs, rhs in
-            if lhs.sortIndex != rhs.sortIndex {
-                return lhs.sortIndex < rhs.sortIndex
-            }
-            return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-        }
+    public func screens(in groupID: UUID?, sortedBy order: LibrarySortOrder = .custom) -> [SavedScreen] {
+        order.sorted(screens.filter { $0.groupID == groupID })
     }
 
     // MARK: - Persistence

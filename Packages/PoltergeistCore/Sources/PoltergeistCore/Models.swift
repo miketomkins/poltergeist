@@ -33,10 +33,14 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
     public var observeOnly: Bool
     public var lastConnectedAt: Date?
     public var sortIndex: Int
+    /// How many sessions were started from the library. Added in 0.4; older library files
+    /// have no value and decode as 0.
+    public var connectionCount: Int
 
     public init(id: UUID = UUID(), name: String, host: String, port: Int = 5900, os: RemoteOS = .mac,
                 username: String = "", groupID: UUID? = nil, controlMode: ControlMode = .touch,
-                observeOnly: Bool = false, lastConnectedAt: Date? = nil, sortIndex: Int = 0) {
+                observeOnly: Bool = false, lastConnectedAt: Date? = nil, sortIndex: Int = 0,
+                connectionCount: Int = 0) {
         self.id = id
         self.name = name
         self.host = host
@@ -48,6 +52,28 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         self.observeOnly = observeOnly
         self.lastConnectedAt = lastConnectedAt
         self.sortIndex = sortIndex
+        self.connectionCount = connectionCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, host, port, os, username, groupID, controlMode, observeOnly
+        case lastConnectedAt, sortIndex, connectionCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        host = try container.decode(String.self, forKey: .host)
+        port = try container.decode(Int.self, forKey: .port)
+        os = try container.decode(RemoteOS.self, forKey: .os)
+        username = try container.decode(String.self, forKey: .username)
+        groupID = try container.decodeIfPresent(UUID.self, forKey: .groupID)
+        controlMode = try container.decode(ControlMode.self, forKey: .controlMode)
+        observeOnly = try container.decode(Bool.self, forKey: .observeOnly)
+        lastConnectedAt = try container.decodeIfPresent(Date.self, forKey: .lastConnectedAt)
+        sortIndex = try container.decode(Int.self, forKey: .sortIndex)
+        connectionCount = try container.decodeIfPresent(Int.self, forKey: .connectionCount) ?? 0
     }
 }
 
