@@ -4,6 +4,9 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+- Connection editor and sign-in sheet restyled with grouped icon rows and round close and confirm buttons ([#8](https://github.com/miketomkins/poltergeist/issues/8)).
+
 ## [0.1.0] - 2026-12-03
 
 First TestFlight build (0.1.0, build 202612040109).

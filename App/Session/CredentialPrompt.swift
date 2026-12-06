@@ -37,58 +37,64 @@ struct CredentialPrompt: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    if request.requiresUsername {
-                        TextField("User name", text: $username)
-                            .textContentType(.username)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .focused($focusedField, equals: .username)
-                            .submitLabel(.next)
-                            .onSubmit { focusedField = .password }
-                    }
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .focused($focusedField, equals: .password)
-                        .submitLabel(.go)
-                        .onSubmit(submit)
-                } header: {
+        IconRowPage {
+            IconRowGroup("Authentication") {
+                if request.requiresUsername {
+                    IconTextFieldRow(title: "Username", systemImage: "person",
+                                     prompt: "Mac Short Name", text: $username)
+                        .textContentType(.username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .focused($focusedField, equals: .username)
+                        .submitLabel(.next)
+                        .onSubmit { focusedField = .password }
+                    RowDivider()
+                }
+                IconTextFieldRow(title: "Password", systemImage: "key",
+                                 prompt: "Required", text: $password, isSecure: true)
+                    .textContentType(.password)
+                    .focused($focusedField, equals: .password)
+                    .submitLabel(.go)
+                    .onSubmit(submit)
+            } footer: {
+                if let error = request.errorMessage {
+                    Text(error)
+                        .foregroundStyle(.red)
+                } else {
                     Text(request.requiresUsername
                          ? "Sign in with a user account on \(host)."
                          : "Enter the screen sharing password for \(host).")
-                        .textCase(nil)
-                } footer: {
-                    if let error = request.errorMessage {
-                        Text(error)
-                            .foregroundStyle(.red)
-                    }
                 }
+            }
 
-                Section {
-                    Toggle("Save password", isOn: $savePassword)
-                } footer: {
-                    Text("Saved passwords are kept in the Keychain on this device.")
-                }
+            IconRowGroup {
+                IconToggleRow(title: "Save Password", systemImage: "lock", isOn: $savePassword)
+            } footer: {
+                Text("Saved passwords are kept in the Keychain on this device.")
             }
-            .navigationTitle(screenName)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: onCancel)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Connect", action: submit)
-                        .disabled(!canSubmit)
-                }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                SheetCircleButton(kind: .close, accessibilityTitle: "Cancel", action: onCancel)
+                Spacer()
+                Text(screenName)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                SheetCircleButton(kind: .confirm, accessibilityTitle: "Connect", action: submit)
+                    .disabled(!canSubmit)
             }
-            .onAppear {
-                if request.requiresUsername && username.isEmpty {
-                    focusedField = .username
-                } else {
-                    focusedField = .password
-                }
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+            .background(Color(.systemGroupedBackground))
+        }
+        .onAppear {
+            if request.requiresUsername && username.isEmpty {
+                focusedField = .username
+            } else {
+                focusedField = .password
             }
         }
         .interactiveDismissDisabled()

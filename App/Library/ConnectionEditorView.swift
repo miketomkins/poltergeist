@@ -1,7 +1,8 @@
 import SwiftUI
 import PoltergeistCore
 
-/// Form sheet used both to create a new screen and to edit an existing one.
+/// Sheet used both to create a new screen and to edit an existing one, built from the shared
+/// icon rows in `App/Shared/IconRows.swift`.
 @MainActor
 struct ConnectionEditorView: View {
     let store: LibraryStore
@@ -72,97 +73,117 @@ struct ConnectionEditorView: View {
     // MARK: Body
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $name)
-                    TextField("Host", text: $host)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Port", text: $portText)
-                        .keyboardType(.numberPad)
-                    Picker("Operating System", selection: $os) {
-                        ForEach(RemoteOS.allCases, id: \.self) { option in
-                            Text(option.displayName).tag(option)
-                        }
-                    }
-                } header: {
-                    Text("Screen")
-                } footer: {
-                    if parsedPort == nil {
-                        Text("Enter a port from 1 to 65535. The default is 5900.")
-                            .foregroundStyle(.red)
-                    } else {
-                        Text("Use an IP address, a hostname, or a Tailscale MagicDNS name.")
+        IconRowPage {
+            IconRowGroup("Details") {
+                IconTextFieldRow(title: "Name", systemImage: "textformat", prompt: "Required", text: $name)
+                    .textInputAutocapitalization(.words)
+                RowDivider()
+                IconPickerRow(title: "Operating System", systemImage: "desktopcomputer",
+                              selection: $os, valueLabel: os.displayName) {
+                    ForEach(RemoteOS.allCases, id: \.self) { option in
+                        Text(option.displayName).tag(option)
                     }
                 }
-
-                Section {
-                    TextField("Username", text: $username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    SecureField("Password", text: $password)
-                    if hasStoredPassword && !removeStoredPassword {
-                        Button("Remove Saved Password", role: .destructive) {
-                            removeStoredPassword = true
-                            password = ""
-                        }
+                RowDivider()
+                IconPickerRow(title: "Group", systemImage: "folder",
+                              selection: $groupID, valueLabel: groupName) {
+                    Text("None").tag(UUID?.none)
+                    ForEach(sortedGroups) { group in
+                        Text(group.name).tag(Optional(group.id))
                     }
-                    if removeStoredPassword && password.isEmpty {
-                        Text("The saved password will be removed when you save.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("Sign In")
-                } footer: {
-                    Text("Username is the Mac account short name. Leave it blank to sign in with the VNC password only. The password is stored in the Keychain.")
-                }
-
-                Section {
-                    Picker("Group", selection: $groupID) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(sortedGroups) { group in
-                            Text(group.name).tag(Optional(group.id))
-                        }
-                    }
-                    Picker("Control Mode", selection: $controlMode) {
-                        ForEach(ControlMode.allCases, id: \.self) { mode in
-                            Text(mode.poltergeistLabel).tag(mode)
-                        }
-                    }
-                    Toggle("Observe Only", isOn: $observeOnly)
-                } header: {
-                    Text("Session")
-                } footer: {
-                    Text("Observe only watches the screen without sending any input.")
                 }
             }
-            .navigationTitle(isNew ? "New Screen" : "Edit Screen")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .disabled(!canSave)
+
+            IconRowGroup("Connection") {
+                IconTextFieldRow(title: "Host", systemImage: "network",
+                                 prompt: "IP Address or Hostname", text: $host)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                RowDivider()
+                IconTextFieldRow(title: "Port", systemImage: "number", prompt: "5900", text: $portText)
+                    .keyboardType(.numberPad)
+            } footer: {
+                if parsedPort == nil {
+                    Text("Enter a port from 1 to 65535. The default is 5900.")
+                        .foregroundStyle(.red)
+                } else {
+                    Text("Use an IP address, a hostname, or a Tailscale MagicDNS name.")
                 }
             }
-            .onAppear { loadPasswordIfNeeded() }
-            .alert(
-                "Could Not Save",
-                isPresented: Binding(
-                    get: { errorMessage != nil },
-                    set: { if !$0 { errorMessage = nil } }
-                )
-            ) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(errorMessage ?? "")
+
+            IconRowGroup("Authentication") {
+                IconTextFieldRow(title: "Username", systemImage: "person",
+                                 prompt: "Mac Short Name", text: $username)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                RowDivider()
+                IconTextFieldRow(title: "Password", systemImage: "key",
+                                 prompt: "Ask if Required", text: $password, isSecure: true)
+                if hasStoredPassword && !removeStoredPassword {
+                    RowDivider()
+                    ActionRow(title: "Remove Saved Password", role: .destructive) {
+                        removeStoredPassword = true
+                        password = ""
+                    }
+                }
+            } footer: {
+                if removeStoredPassword && password.isEmpty {
+                    Text("The saved password will be removed when you save.")
+                } else {
+                    Text("Use the Mac account's short name and password. Leave Username blank to use a VNC password. Passwords are kept in the Keychain.")
+                }
+            }
+
+            IconRowGroup("Behavior") {
+                IconPickerRow(title: "Control Mode", systemImage: "hand.point.up.left",
+                              selection: $controlMode, valueLabel: controlMode.poltergeistLabel) {
+                    ForEach(ControlMode.allCases, id: \.self) { mode in
+                        Text(mode.poltergeistLabel).tag(mode)
+                    }
+                }
+                RowDivider()
+                IconToggleRow(title: "Observe Only", systemImage: "eye", isOn: $observeOnly)
+            } footer: {
+                Text("Observe only watches the screen without sending any input.")
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .onAppear { loadPasswordIfNeeded() }
+        .alert(
+            "Could Not Save",
+            isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    private var header: some View {
+        HStack {
+            SheetCircleButton(kind: .close, accessibilityTitle: "Cancel") { dismiss() }
+            Spacer()
+            Text(isNew ? "New Screen" : "Edit Screen")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            SheetCircleButton(kind: .confirm, accessibilityTitle: "Save") { save() }
+                .disabled(!canSave)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private var groupName: String {
+        guard let groupID, let group = store.groups.first(where: { $0.id == groupID }) else { return "None" }
+        return group.name
     }
 
     // MARK: Actions
