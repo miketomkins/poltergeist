@@ -22,8 +22,16 @@ struct SessionView: View {
     @State private var clipboardToastTask: Task<Void, Never>?
     @State private var connectingThumbnail: UIImage?
     @State private var didCaptureThumbnail = false
+    /// Teardown scheduled by a disappear; cancelled if the view appears again (#40).
+    @State private var pendingTeardown: Task<Void, Never>?
+    /// Set by `close()`, which tears down at once, so the following disappear has nothing to do.
+    @State private var isClosed = false
     @AppStorage(SessionToolbarStyle.storageKey) private var toolbarStyleRaw = SessionToolbarStyle.floating.rawValue
     @Environment(\.scenePhase) private var scenePhase
+
+    /// How long a disappear waits before ending the session; the spurious disappear/appear
+    /// pair during a sheet dismissal is a few milliseconds apart.
+    private static let teardownDelayNanoseconds: UInt64 = 1_000_000_000
 
     init(screen: SavedScreen, credentials: CredentialStore, thumbnails: ThumbnailStore?,
          onConnected: @escaping () -> Void = {},
@@ -81,8 +89,8 @@ struct SessionView: View {
                                             current: request.current,
                                             computer: computerNoun))
         }
-        .onAppear(perform: start)
-        .onDisappear(perform: stop)
+        .onAppear(perform: appeared)
+        .onDisappear(perform: disappeared)
         .onChange(of: scenePhase) { _, newPhase in
             handleScenePhase(newPhase)
         }
@@ -218,6 +226,28 @@ struct SessionView: View {
 
     // MARK: - Lifecycle
 
+    private func appeared() {
+        pendingTeardown?.cancel()
+        pendingTeardown = nil
+        start()
+    }
+
+    /// Opening a screen while a sheet above the library is still closing makes SwiftUI report
+    /// a disappear and, a few milliseconds later, an appear for the same view (#40). Tearing
+    /// the session down on that disappear left it showing "Disconnected", so the teardown
+    /// waits briefly and an appear in between keeps the session. `close()` still stops at once.
+    private func disappeared() {
+        guard !isClosed else { return }
+        pendingTeardown?.cancel()
+        // Captured now: the view's state may no longer be readable once it is really gone.
+        let teardown = makeTeardown()
+        pendingTeardown = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: Self.teardownDelayNanoseconds)
+            guard !Task.isCancelled else { return }
+            teardown()
+        }
+    }
+
     private func start() {
         if session == nil {
             let newSession = RemoteSession(screen: screen, credentials: credentials)
@@ -229,24 +259,44 @@ struct SessionView: View {
     }
 
     private func stop() {
-        backgroundGrace.cancel()
-        clipboardToastTask?.cancel()
-        captureThumbnail()
-        session?.shutdown()
-        updateIdleTimer(keepAwake: false)
+        pendingTeardown?.cancel()
+        pendingTeardown = nil
+        let teardown = makeTeardown()
+        if thumbnails != nil, session?.image != nil {
+            didCaptureThumbnail = true
+        }
+        savedIdleTimerDisabled = nil
+        teardown()
     }
 
     private func close() {
+        isClosed = true
         stop()
         onClose()
     }
 
-    /// Saves the last frame as this Mac's library thumbnail. Sessions that never drew a frame
-    /// leave the previous thumbnail alone.
-    private func captureThumbnail() {
-        guard !didCaptureThumbnail, let thumbnails, let frame = session?.image else { return }
-        didCaptureThumbnail = true
-        ThumbnailImages.capture(frame, for: screen.id, into: thumbnails)
+    /// Ends the session: cancels background grace and the clipboard toast, saves the last frame
+    /// as this Mac's library thumbnail (sessions that never drew a frame leave the previous one
+    /// alone), disconnects, and restores the idle timer. Everything it needs is captured when
+    /// it is made, so it can run after the view is gone.
+    private func makeTeardown() -> @MainActor () -> Void {
+        let session = self.session
+        let grace = backgroundGrace
+        let toastTask = clipboardToastTask
+        let thumbnails = didCaptureThumbnail ? nil : self.thumbnails
+        let screenID = screen.id
+        let savedIdleTimer = savedIdleTimerDisabled
+        return {
+            grace.cancel()
+            toastTask?.cancel()
+            if let thumbnails, let frame = session?.image {
+                ThumbnailImages.capture(frame, for: screenID, into: thumbnails)
+            }
+            session?.shutdown()
+            if let savedIdleTimer {
+                UIApplication.shared.isIdleTimerDisabled = savedIdleTimer
+            }
+        }
     }
 
     private func retry() {
