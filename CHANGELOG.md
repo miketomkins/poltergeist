@@ -11,6 +11,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 - Whatever is already on the iPhone clipboard (a password, a one-time code) is no longer sent to the Mac when a session connects, even with Clipboard Sync on; only text copied after connecting is synced. This is an engine change in the fork, [miketomkins/royalvnc#1](https://github.com/miketomkins/royalvnc/pull/1), which also adds the one-off send used by Send Clipboard to Mac ([#26](https://github.com/miketomkins/poltergeist/issues/26)).
 
 ### Fixed
+- A mouse or trackpad (for example a Logitech Combo Touch on iPad) now always shows a pointer in a live session. The iPad's own pointer is hidden only while the Mac's cursor is drawn in its place; before, it was hidden even when the Mac sent no cursor, so nothing showed where the pointer was ([#45](https://github.com/miketomkins/poltergeist/issues/45)).
 - Opening a screen while the editor sheet is still closing (for example right after saving it) no longer ends the new session at once with "Disconnected" ([#40](https://github.com/miketomkins/poltergeist/issues/40)).
 
 ### Changed

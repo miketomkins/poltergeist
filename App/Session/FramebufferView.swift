@@ -39,6 +39,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private var lastScalingRequestID = 0
     private var isTornDown = false
     private let hiddenInputView = UIView(frame: .zero)
+    private var pointerInteraction: UIPointerInteraction?
 
     // Gesture recognizers
     private let touchTap = UITapGestureRecognizer()
@@ -115,12 +116,15 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
         let pointerInteraction = UIPointerInteraction(delegate: self)
         addInteraction(pointerInteraction)
+        self.pointerInteraction = pointerInteraction
 
         session.onFramebufferUpdate = { [weak self] _ in
             self?.refreshImage()
         }
         session.onCursorUpdate = { [weak self] in
             self?.layoutCursor()
+            // The remote cursor appeared or went away: re-ask whether to hide the local pointer.
+            self?.pointerInteraction?.invalidate()
         }
 
         syncFramebufferSize(session.framebufferSize)
@@ -216,6 +220,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             viewport = nil
             trackpadCursor = nil
             layoutLayers()
+            pointerInteraction?.invalidate()
             return
         }
         if viewport?.framebufferSize != size {
@@ -227,6 +232,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             }
             trackpadCursor = cursor
             layoutLayers()
+            pointerInteraction?.invalidate()
         }
     }
 
@@ -760,9 +766,12 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     // MARK: - UIPointerInteractionDelegate
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
-        // The remote cursor is drawn instead of the local pointer.
-        guard !session.isObserveOnly, viewport != nil else { return nil }
-        return UIPointerStyle.hidden()
+        // The remote cursor is drawn instead of the local pointer, but only when the server
+        // sent one. Otherwise keep the iPadOS pointer so a mouse or trackpad is never invisible.
+        let hide = PointerVisibility.hidesSystemPointer(observeOnly: session.isObserveOnly,
+                                                        hasViewport: viewport != nil,
+                                                        hasRemoteCursorImage: session.cursorImage != nil)
+        return hide ? UIPointerStyle.hidden() : nil
     }
 
     // MARK: - First responder and on-screen keyboard
