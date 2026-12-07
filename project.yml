@@ -10,6 +10,15 @@ options:
 packages:
   PoltergeistCore:
     path: Packages/PoltergeistCore
+  # SSH lives in its own package, the only module that imports Citadel (see its Package.swift
+  # for the pinned Citadel and swift-nio-ssh revisions).
+  PoltergeistSSH:
+    path: Packages/PoltergeistSSH
+  # Terminal emulator view (MIT). v1.21.0; its build-info plugin needs
+  # -skipPackagePluginValidation for command-line builds.
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    revision: 222bb3b8dfeeb64ebc37873f5564e5fd241fcbb5
   RoyalVNCKit:
     url: https://github.com/miketomkins/royalvnc.git
     revision: ba219d7ed1f7ae99d450cd2abd69c602a2885acc
@@ -30,6 +39,10 @@ targets:
     dependencies:
       - package: PoltergeistCore
         product: PoltergeistCore
+      - package: PoltergeistSSH
+        product: PoltergeistSSH
+      - package: SwiftTerm
+        product: SwiftTerm
       - package: RoyalVNCKit
         product: RoyalVNCKit
         embed: true
@@ -79,7 +92,7 @@ targets:
         # The only place the app version is set. Bump it in every PR that changes
         # the app (patch for fixes, minor for features). The upload script sets
         # CURRENT_PROJECT_VERSION to a UTC timestamp for each TestFlight build.
-        MARKETING_VERSION: "0.8.1"
+        MARKETING_VERSION: "0.9.0"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6JD5Q2TT55

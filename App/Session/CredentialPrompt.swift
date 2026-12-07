@@ -6,6 +6,7 @@ struct CredentialPrompt: View {
     let request: CredentialRequest
     let screenName: String
     let host: String
+    var usernamePrompt: String = "Mac Short Name"
     let onSubmit: (_ username: String, _ password: String, _ savePassword: Bool) -> Void
     let onCancel: () -> Void
 
@@ -22,11 +23,13 @@ struct CredentialPrompt: View {
     init(request: CredentialRequest,
          screenName: String,
          host: String,
+         usernamePrompt: String = "Mac Short Name",
          onSubmit: @escaping (_ username: String, _ password: String, _ savePassword: Bool) -> Void,
          onCancel: @escaping () -> Void) {
         self.request = request
         self.screenName = screenName
         self.host = host
+        self.usernamePrompt = usernamePrompt
         self.onSubmit = onSubmit
         self.onCancel = onCancel
         _username = State(initialValue: request.suggestedUsername)
@@ -41,7 +44,7 @@ struct CredentialPrompt: View {
             IconRowGroup("Authentication") {
                 if request.requiresUsername {
                     IconTextFieldRow(title: "Username", systemImage: "person",
-                                     prompt: "Mac Short Name", text: $username)
+                                     prompt: usernamePrompt, text: $username)
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

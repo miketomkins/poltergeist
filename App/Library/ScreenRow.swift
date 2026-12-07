@@ -45,10 +45,19 @@ struct ScreenRow: View {
                 .foregroundStyle(.tint)
                 .frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
-                Text(screen.name)
-                    .font(.body)
-                    .lineLimit(1)
-                Text(AddressFormatter.hostAndPort(host: screen.host, port: screen.port))
+                HStack(spacing: 6) {
+                    Text(screen.name)
+                        .font(.body)
+                        .lineLimit(1)
+                    if screen.sshEnabled {
+                        Image(systemName: "apple.terminal")
+                            .font(.caption)
+                            .foregroundStyle(.tint)
+                            .accessibilityLabel("Terminal")
+                    }
+                }
+                Text(AddressFormatter.hostAndPort(host: screen.host,
+                                                  port: screen.screenEnabled ? screen.port : screen.sshPort))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

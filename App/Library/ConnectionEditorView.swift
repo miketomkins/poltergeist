@@ -1,7 +1,7 @@
 import SwiftUI
 import PoltergeistCore
 
-/// Sheet used both to create a new screen and to edit an existing one, built from the shared
+/// Sheet used both to create a new computer and to edit an existing one, built from the shared
 /// icon rows in `App/Shared/IconRows.swift`.
 @MainActor
 struct ConnectionEditorView: View {
@@ -22,6 +22,11 @@ struct ConnectionEditorView: View {
     @State private var controlMode: ControlMode
     @State private var observeOnly: Bool
     @State private var clipboardSync: Bool
+    @State private var screenEnabled: Bool
+    @State private var sshEnabled: Bool
+    @State private var sshPortText: String
+    @State private var sshUsername: String
+    @State private var forgetHostKey = false
 
     @State private var didLoadPassword = false
     @State private var loadedPassword = ""
@@ -43,26 +48,21 @@ struct ConnectionEditorView: View {
         _controlMode = State(initialValue: draft.controlMode)
         _observeOnly = State(initialValue: draft.observeOnly)
         _clipboardSync = State(initialValue: draft.clipboardSync)
+        _screenEnabled = State(initialValue: draft.screenEnabled)
+        _sshEnabled = State(initialValue: draft.sshEnabled)
+        _sshPortText = State(initialValue: String(draft.sshPort))
+        _sshUsername = State(initialValue: draft.sshUsername)
     }
 
     // MARK: Validation
 
+    private var form: ComputerAccessForm {
+        ComputerAccessForm(name: name, host: host, screenEnabled: screenEnabled, sshEnabled: sshEnabled,
+                           screenPortText: portText, sshPortText: sshPortText)
+    }
+
     private var trimmedName: String {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var trimmedHost: String {
-        host.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var parsedPort: Int? {
-        let text = portText.trimmingCharacters(in: .whitespaces)
-        guard let value = Int(text), (1...65535).contains(value) else { return nil }
-        return value
-    }
-
-    private var canSave: Bool {
-        !trimmedName.isEmpty && !trimmedHost.isEmpty && parsedPort != nil
     }
 
     private var sortedGroups: [ScreenGroup] {
@@ -70,6 +70,14 @@ struct ConnectionEditorView: View {
             if $0.sortIndex != $1.sortIndex { return $0.sortIndex < $1.sortIndex }
             return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
         }
+    }
+
+    /// The trusted key is shown only while it would survive a save: editing the host clears it.
+    private var trustedKey: OpenSSHPublicKey? {
+        guard sshEnabled, !forgetHostKey, let key = draft.sshHostKey else { return nil }
+        let unchangedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            .caseInsensitiveCompare(draft.host.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+        return unchangedHost ? OpenSSHPublicKey(key) : nil
     }
 
     // MARK: Body
@@ -96,33 +104,56 @@ struct ConnectionEditorView: View {
                 }
             }
 
+            IconRowGroup("Access") {
+                IconToggleRow(title: "Screen", systemImage: "display", isOn: $screenEnabled.animation())
+                RowDivider()
+                IconToggleRow(title: "Terminal", systemImage: "apple.terminal", isOn: $sshEnabled.animation())
+                if trustedKey != nil {
+                    RowDivider()
+                    ActionRow(title: "Forget Trusted Key", role: .destructive) {
+                        forgetHostKey = true
+                    }
+                }
+            } footer: {
+                accessFooter
+            }
+
             IconRowGroup("Connection") {
                 IconTextFieldRow(title: "Host", systemImage: "network",
                                  prompt: "IP Address or Hostname", text: $host)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                RowDivider()
-                IconTextFieldRow(title: "Port", systemImage: "number", prompt: "5900", text: $portText)
-                    .keyboardType(.numberPad)
-            } footer: {
-                if parsedPort == nil {
-                    Text("Enter a port from 1 to 65535. The default is 5900.")
-                        .foregroundStyle(.red)
-                } else {
-                    Text("Use an IP address, a hostname, or a Tailscale MagicDNS name.")
+                if screenEnabled {
+                    RowDivider()
+                    IconTextFieldRow(title: "Screen Port", systemImage: "number", prompt: "5900", text: $portText)
+                        .keyboardType(.numberPad)
                 }
+                if sshEnabled {
+                    RowDivider()
+                    IconTextFieldRow(title: "SSH Port", systemImage: "number", prompt: "22", text: $sshPortText)
+                        .keyboardType(.numberPad)
+                }
+            } footer: {
+                connectionFooter
             }
 
             IconRowGroup("Authentication") {
                 IconTextFieldRow(title: "Username", systemImage: "person",
-                                 prompt: "Mac Short Name", text: $username)
+                                 prompt: os.usernamePrompt, text: $username)
                     .textContentType(.username)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 RowDivider()
                 IconTextFieldRow(title: "Password", systemImage: "key",
                                  prompt: "Ask if Required", text: $password, isSecure: true)
+                if screenEnabled && sshEnabled {
+                    RowDivider()
+                    IconTextFieldRow(title: "SSH Username", systemImage: "apple.terminal",
+                                     prompt: "Same as Above", text: $sshUsername)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
                 if hasStoredPassword && !removeStoredPassword {
                     RowDivider()
                     ActionRow(title: "Remove Saved Password", role: .destructive) {
@@ -131,27 +162,25 @@ struct ConnectionEditorView: View {
                     }
                 }
             } footer: {
-                if removeStoredPassword && password.isEmpty {
-                    Text("The saved password will be removed when you save.")
-                } else {
-                    Text("Use the Mac account's short name and password. Leave Username blank to use a VNC password. Passwords are kept in the Keychain.")
-                }
+                Text(authenticationFooter)
             }
 
-            IconRowGroup("Behavior") {
-                IconPickerRow(title: "Control Mode", systemImage: "hand.point.up.left",
-                              selection: $controlMode, valueLabel: controlMode.poltergeistLabel) {
-                    ForEach(ControlMode.allCases, id: \.self) { mode in
-                        Text(mode.poltergeistLabel).tag(mode)
+            if screenEnabled {
+                IconRowGroup("Behavior") {
+                    IconPickerRow(title: "Control Mode", systemImage: "hand.point.up.left",
+                                  selection: $controlMode, valueLabel: controlMode.poltergeistLabel) {
+                        ForEach(ControlMode.allCases, id: \.self) { mode in
+                            Text(mode.poltergeistLabel).tag(mode)
+                        }
                     }
+                    RowDivider()
+                    IconToggleRow(title: "Observe Only", systemImage: "eye", isOn: $observeOnly)
+                    RowDivider()
+                    IconToggleRow(title: "Clipboard Sync", systemImage: "doc.on.clipboard", isOn: $clipboardSync)
+                        .disabled(observeOnly)
+                } footer: {
+                    Text(behaviorFooter)
                 }
-                RowDivider()
-                IconToggleRow(title: "Observe Only", systemImage: "eye", isOn: $observeOnly)
-                RowDivider()
-                IconToggleRow(title: "Clipboard Sync", systemImage: "doc.on.clipboard", isOn: $clipboardSync)
-                    .disabled(observeOnly)
-            } footer: {
-                Text(behaviorFooter)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
@@ -169,6 +198,50 @@ struct ConnectionEditorView: View {
         }
     }
 
+    @ViewBuilder
+    private var accessFooter: some View {
+        if !form.hasAccess {
+            Text("Turn on Screen, Terminal or both.")
+                .foregroundStyle(.red)
+        } else if let trustedKey {
+            Text("Terminal trusts this \(os.computerNoun)'s key \(trustedKey.sha256Fingerprint). Forget it if the \(os.computerNoun) was reinstalled.")
+        } else if forgetHostKey {
+            Text("The trusted key will be forgotten when you save. The next terminal connection asks again.")
+        } else {
+            Text("Screen shows the desktop. Terminal opens a command line over SSH.")
+        }
+    }
+
+    @ViewBuilder
+    private var connectionFooter: some View {
+        if form.screenPortInvalid {
+            Text("Enter a screen port from 1 to 65535. The default is 5900.")
+                .foregroundStyle(.red)
+        } else if form.sshPortInvalid {
+            Text("Enter an SSH port from 1 to 65535. The default is 22.")
+                .foregroundStyle(.red)
+        } else {
+            Text("Use an IP address, a hostname, or a Tailscale MagicDNS name.")
+        }
+    }
+
+    private var authenticationFooter: String {
+        if removeStoredPassword && password.isEmpty {
+            return "The saved password will be removed when you save."
+        }
+        var parts: [String] = []
+        if screenEnabled {
+            parts.append(os == .mac
+                ? "Use the Mac account's short name and password. Leave Username blank to use a VNC password."
+                : "Leave Username blank to use a VNC password.")
+        }
+        if sshEnabled {
+            parts.append(os.sshRequirement)
+        }
+        parts.append("Passwords are kept in the Keychain.")
+        return parts.joined(separator: " ")
+    }
+
     private var behaviorFooter: String {
         let observe = "Observe only watches the screen without sending any input."
         if observeOnly {
@@ -184,12 +257,14 @@ struct ConnectionEditorView: View {
         HStack {
             SheetCircleButton(kind: .close, accessibilityTitle: "Cancel") { dismiss() }
             Spacer()
-            Text(isNew ? "New Screen" : "Edit Screen")
+            Text(isNew ? "New Computer" : "Edit Computer")
                 .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             SheetCircleButton(kind: .confirm, accessibilityTitle: "Save") { save() }
-                .disabled(!canSave)
+                .disabled(!form.canSave)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -215,7 +290,8 @@ struct ConnectionEditorView: View {
     }
 
     private func save() {
-        guard let port = parsedPort, canSave else { return }
+        let form = self.form
+        guard form.canSave else { return }
 
         do {
             if !password.isEmpty {
@@ -232,18 +308,20 @@ struct ConnectionEditorView: View {
 
         var screen = draft
         screen.name = trimmedName
-        if trimmedHost.caseInsensitiveCompare(draft.host.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
-            // A host the user typed in themselves is a new trust decision, not a moved Mac.
-            screen.knownAddresses = []
-        }
-        screen.host = trimmedHost
-        screen.port = port
+        screen.setHost(host)
+        // A port that is hidden (its switch off) keeps its last value for when it comes back.
+        if screenEnabled, let port = form.screenPort { screen.port = port }
+        if sshEnabled, let port = form.sshPort { screen.sshPort = port }
         screen.os = os
         screen.username = username.trimmingCharacters(in: .whitespacesAndNewlines)
         screen.groupID = groupID
         screen.controlMode = controlMode
         screen.observeOnly = observeOnly
         screen.clipboardSync = clipboardSync
+        screen.screenEnabled = screenEnabled
+        screen.sshEnabled = sshEnabled
+        screen.sshUsername = sshUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        if forgetHostKey { screen.sshHostKey = nil }
         store.upsert(screen)
         dismiss()
     }

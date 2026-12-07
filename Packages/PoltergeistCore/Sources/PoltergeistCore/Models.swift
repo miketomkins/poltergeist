@@ -44,15 +44,59 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
     /// default: nothing from the local clipboard is sent unless the user sends it explicitly.
     /// Added in 0.8; older library files have no value and decode as off.
     public var clipboardSync: Bool
+    /// Whether the entry opens a screen session (VNC). Off for terminal-only computers such
+    /// as a headless Linux box. Added in 0.9; older library files decode as on.
+    public var screenEnabled: Bool
+    /// Whether the entry offers a terminal (SSH). Added in 0.9; older files decode as off.
+    public var sshEnabled: Bool
+    /// SSH port, 22 unless set. Added in 0.9.
+    public var sshPort: Int
+    /// SSH user name when it differs from `username`; blank means "same as the screen".
+    /// Only used while the screen is on: a terminal-only entry has one username. Added in 0.9.
+    public var sshUsername: String
+    /// The host key trusted at the first terminal connection, in OpenSSH public key form
+    /// ("ssh-ed25519 AAAA…"). Nil until the user trusts one. Added in 0.9.
+    public var sshHostKey: String?
 
     /// Whether the engine should redirect the clipboard: only when sync is on and the screen
     /// is opened for control (an observe-only session sends nothing).
     public var redirectsClipboard: Bool { clipboardSync && !observeOnly }
 
+    /// Tapping the entry opens the terminal instead of the screen (terminal-only computers).
+    public var opensTerminalOnTap: Bool { !screenEnabled && sshEnabled }
+
+    /// User name for the SSH login: `sshUsername` when the screen is on and it is set,
+    /// otherwise the entry's username.
+    public var effectiveSSHUsername: String {
+        let override = sshUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        if screenEnabled && !override.isEmpty { return override }
+        return username.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Which Keychain item holds the SSH password: the entry's own password unless a separate
+    /// SSH username is in use.
+    public var sshCredentialKind: CredentialKind {
+        effectiveSSHUsername == username.trimmingCharacters(in: .whitespacesAndNewlines) ? .screen : .ssh
+    }
+
+    /// Sets the host. A host the user typed in themselves is a new trust decision, not a moved
+    /// computer, so a real change forgets the remembered addresses and the trusted SSH key.
+    public mutating func setHost(_ newHost: String) {
+        let trimmed = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        let current = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.caseInsensitiveCompare(current) != .orderedSame {
+            knownAddresses = []
+            sshHostKey = nil
+        }
+        host = trimmed
+    }
+
     public init(id: UUID = UUID(), name: String, host: String, port: Int = 5900, os: RemoteOS = .mac,
                 username: String = "", groupID: UUID? = nil, controlMode: ControlMode = .touch,
                 observeOnly: Bool = false, lastConnectedAt: Date? = nil, sortIndex: Int = 0,
-                connectionCount: Int = 0, knownAddresses: [String] = [], clipboardSync: Bool = false) {
+                connectionCount: Int = 0, knownAddresses: [String] = [], clipboardSync: Bool = false,
+                screenEnabled: Bool = true, sshEnabled: Bool = false, sshPort: Int = 22,
+                sshUsername: String = "", sshHostKey: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -67,11 +111,17 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         self.connectionCount = connectionCount
         self.knownAddresses = knownAddresses
         self.clipboardSync = clipboardSync
+        self.screenEnabled = screenEnabled
+        self.sshEnabled = sshEnabled
+        self.sshPort = sshPort
+        self.sshUsername = sshUsername
+        self.sshHostKey = sshHostKey
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, os, username, groupID, controlMode, observeOnly
         case lastConnectedAt, sortIndex, connectionCount, knownAddresses, clipboardSync
+        case screenEnabled, sshEnabled, sshPort, sshUsername, sshHostKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -90,6 +140,11 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         connectionCount = try container.decodeIfPresent(Int.self, forKey: .connectionCount) ?? 0
         knownAddresses = try container.decodeIfPresent([String].self, forKey: .knownAddresses) ?? []
         clipboardSync = try container.decodeIfPresent(Bool.self, forKey: .clipboardSync) ?? false
+        screenEnabled = try container.decodeIfPresent(Bool.self, forKey: .screenEnabled) ?? true
+        sshEnabled = try container.decodeIfPresent(Bool.self, forKey: .sshEnabled) ?? false
+        sshPort = try container.decodeIfPresent(Int.self, forKey: .sshPort) ?? 22
+        sshUsername = try container.decodeIfPresent(String.self, forKey: .sshUsername) ?? ""
+        sshHostKey = try container.decodeIfPresent(String.self, forKey: .sshHostKey)
     }
 }
 

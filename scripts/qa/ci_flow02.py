@@ -163,7 +163,8 @@ def build_and_launch():
             result = subprocess.run(
                 ["xcodebuild", "-project", str(ROOT / "Poltergeist.xcodeproj"),
                  "-scheme", "Poltergeist", "-destination", f"platform=iOS Simulator,id={UDID}",
-                 "-derivedDataPath", str(DERIVED), "CODE_SIGNING_ALLOWED=NO", "build"],
+                 "-derivedDataPath", str(DERIVED), "-skipPackagePluginValidation",
+                 "CODE_SIGNING_ALLOWED=NO", "build"],
                 stdout=out, stderr=subprocess.STDOUT)
         if result.returncode != 0:
             raise Fail("xcodebuild failed; see xcodebuild.log")
@@ -200,7 +201,7 @@ def add_screen():
     axe("type", "Fake Mac")
     tap_id("field.host")
     axe("type", "127.0.0.1")
-    tap_id("field.port")
+    tap_id("field.screen-port")
     # The Port field starts as 5900 and a centred tap puts the caret before the text.
     for _ in range(4):
         axe("key", "76")

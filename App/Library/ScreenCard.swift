@@ -11,6 +11,10 @@ struct ScreenCard: View {
     let caption: String
     let symbolName: String
     let thumbnail: UIImage?
+    /// Small terminal badge for computers that also offer a terminal.
+    var showsTerminalBadge = false
+    /// Terminal-only computers have no picture: a large terminal glyph instead.
+    var isTerminalOnly = false
     var onSave: (() -> Void)?
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -44,9 +48,9 @@ struct ScreenCard: View {
                 } else {
                     CardGradient(seed: seed)
                         .overlay {
-                            Image(systemName: symbolName)
-                                .font(.system(size: 30, weight: .light))
-                                .foregroundStyle(.white.opacity(0.4))
+                            Image(systemName: isTerminalOnly ? "apple.terminal" : symbolName)
+                                .font(.system(size: isTerminalOnly ? 34 : 30, weight: .light))
+                                .foregroundStyle(.white.opacity(isTerminalOnly ? 0.55 : 0.4))
                         }
                 }
             }
@@ -57,6 +61,17 @@ struct ScreenCard: View {
                     .frame(width: 22, height: 22)
                     .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .padding(7)
+            }
+            .overlay(alignment: .bottomLeading) {
+                if showsTerminalBadge && !isTerminalOnly {
+                    Image(systemName: "apple.terminal")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 22, height: 22)
+                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .padding(7)
+                        .accessibilityHidden(true)
+                }
             }
             .overlay(alignment: .topTrailing) {
                 if let onSave {
