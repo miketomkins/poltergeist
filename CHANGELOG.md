@@ -4,6 +4,10 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-07
+
+TestFlight build 0.8.1, build 202612071401.
+
 ### Added
 - Clipboard Sync, a per-screen switch in the editor's Behavior group. It is off for new and existing screens: nothing from the iPhone clipboard goes to the Mac unless you use Send Clipboard to Mac (or the paste button), and text copied on the Mac is not written to the iPhone clipboard. Turned on, the clipboard syncs both ways as before ([#26](https://github.com/miketomkins/poltergeist/issues/26)).
 
