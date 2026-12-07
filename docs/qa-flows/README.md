@@ -26,6 +26,23 @@ Flow 05 runs it with a third argument, `vnc-auth`, so the server asks for a pass
 
 Stop it when the run ends.
 
+## Flow 02 in CI
+
+The `qa-flow` CI job runs the core of flow 02 on every push and pull request with [`scripts/qa/ci_flow02.py`](../../scripts/qa/ci_flow02.py). It erases and boots an iPhone Simulator, builds and installs the app, starts `fake_rfb.py`, adds `127.0.0.1:5901` through the editor, connects, and checks from the event log:
+
+- Tab on the modifier ring sends Tab down, Tab up.
+- Command, then Tab, sends Command down, Tab down, Tab up, Command up.
+- Ring taps send no pointer events.
+- A single canvas tap sends mask `1`, then `0`, and never mask `4` (#17).
+
+On failure the job uploads the event log, screenshots, the last accessibility snapshot and the xcodebuild log as the `qa-flow02-results` artifact. To run it locally (it **erases** the chosen simulator):
+
+```sh
+PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
+```
+
+`PG_QA_SKIP_BUILD=1` with `PG_QA_DERIVED_DATA=<path>` reuses an earlier build. Wait for the editor sheet to close before you tap the new screen's card. If you tap it while the sheet is still animating away, the session closes at once and shows "Disconnected".
+
 ## Rules for the agent
 
 - Tap by identifier: `axe tap --id <id> --wait-timeout 5 --udid $U`. Use a label only where the table below has no ID (system alerts, menu items).

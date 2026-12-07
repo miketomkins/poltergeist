@@ -51,3 +51,37 @@ jobs:
         with:
           name: xcodebuild-log
           path: build.log
+
+  # Simulator end-to-end check: docs/qa-flows/02 core assertions against scripts/qa/fake_rfb.py.
+  qa-flow:
+    name: qa-flow
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      AXE_VERSION: v2.2.0
+      AXE_SHA256: 456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Install AXe (pinned release, checksum verified)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/axe"
+          curl -fsSL -o "$RUNNER_TEMP/axe.tar.gz" \
+            "https://github.com/cameroncooke/AXe/releases/download/${AXE_VERSION}/AXe-macOS-${AXE_VERSION}-universal.tar.gz"
+          echo "${AXE_SHA256}  $RUNNER_TEMP/axe.tar.gz" | shasum -a 256 -c -
+          tar -xzf "$RUNNER_TEMP/axe.tar.gz" -C "$RUNNER_TEMP/axe"
+          echo "$RUNNER_TEMP/axe" >> "$GITHUB_PATH"
+      - name: Run flow 02 in the Simulator
+        env:
+          PG_QA_RESULTS_DIR: ${{ runner.temp }}/qa-flow02
+        run: python3 scripts/qa/ci_flow02.py
+      - name: Upload QA results
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: qa-flow02-results
+          path: ${{ runner.temp }}/qa-flow02
