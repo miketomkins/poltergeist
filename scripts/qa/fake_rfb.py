@@ -11,10 +11,14 @@ Run it as a background process; add a screen in the app with host 127.0.0.1 and 
 """
 import json, os, socket, struct, sys, threading, time
 
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 5901
-LOG = sys.argv[2] if len(sys.argv) > 2 else "rfb-events.jsonl"
+ARGS = [arg for arg in sys.argv[1:] if not arg.startswith("--chaos=")]
+CHAOS = next((arg.split("=", 1)[1] for arg in sys.argv[1:] if arg.startswith("--chaos=")), None)
+if CHAOS not in {None, "drop-after-frame", "midframe", "slow", "garbage"}:
+    raise SystemExit(f"unknown chaos mode: {CHAOS}")
+PORT = int(ARGS[0]) if len(ARGS) > 0 else 5901
+LOG = ARGS[1] if len(ARGS) > 1 else "rfb-events.jsonl"
 # Third argument "vnc-auth": ask for a VNC password and log "auth-response" when one arrives.
-VNC_AUTH = len(sys.argv) > 3 and sys.argv[3] == "vnc-auth"
+VNC_AUTH = len(ARGS) > 2 and ARGS[2] == "vnc-auth"
 W, H = 1440, 900
 
 
@@ -99,7 +103,25 @@ def handle(conn):
                 continue
             if fmt not in cache:
                 cache[fmt] = encode(fmt)
-            conn.sendall(struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", 0, 0, W, H, 0) + cache[fmt])
+            frame = struct.pack(">BxH", 0, 1) + struct.pack(">HHHHi", 0, 0, W, H, 0) + cache[fmt]
+            if CHAOS == "slow":
+                time.sleep(2)
+                for start in range(0, len(frame), 65536):
+                    conn.sendall(frame[start:start + 65536])
+                    time.sleep(0.01)
+                log({"event": "chaos", "mode": CHAOS})
+            elif CHAOS == "midframe":
+                conn.sendall(frame[:16 + len(cache[fmt]) // 2])
+                log({"event": "chaos", "mode": CHAOS})
+                return
+            else:
+                conn.sendall(frame)
+                if CHAOS == "drop-after-frame":
+                    log({"event": "chaos", "mode": CHAOS})
+                    return
+                if CHAOS == "garbage":
+                    conn.sendall(b"\xff")
+                    log({"event": "chaos", "mode": CHAOS})
             sent_full = True
         elif kind == 4:                  # KeyEvent
             down, key = struct.unpack(">B2xI", recv_exact(conn, 7))
