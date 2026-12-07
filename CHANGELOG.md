@@ -4,11 +4,15 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+- Opening a screen while the editor sheet is still closing (for example right after saving it) no longer ends the new session at once with "Disconnected" ([#40](https://github.com/miketomkins/poltergeist/issues/40)).
+
 ### Changed
 - The VNC engine (RoyalVNCKit) now comes from Poltergeist's own fork, [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc), pinned to the same revision as before, so engine security fixes can land there. No behavior change ([#27](https://github.com/miketomkins/poltergeist/issues/27)).
 
 ### CI
 - A new `qa-flow` CI job runs the core of QA flow 02 in the iOS Simulator on every push and pull request. It checks the ring's keysym order, that ring taps send no clicks, and that a canvas tap is a left click ([#33](https://github.com/miketomkins/poltergeist/issues/33)).
+- The `qa-flow` job also opens the screen while the editor sheet is still closing and expects a live session ([#40](https://github.com/miketomkins/poltergeist/issues/40)).
 
 ## [0.7.0] - 2026-12-06
 

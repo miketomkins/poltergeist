@@ -7,7 +7,8 @@ real editor, connects, then checks from the fake server's RFB event log that:
   * Tab on the modifier ring sends exactly Tab down, Tab up;
   * Command then Tab sends Command down, Tab down, Tab up, Command up;
   * taps on the ring never reach the Mac as pointer events;
-  * a single tap on the canvas is a left click (mask 1 then 0), never mask 4 (#17).
+  * a single tap on the canvas is a left click (mask 1 then 0), never mask 4 (#17);
+  * opening the screen while the editor sheet is still closing gives a live session (#40).
 
 Needs Xcode, XcodeGen and AXe (https://github.com/cameroncooke/AXe) on PATH.
 Exits non-zero with a FAIL line on any mismatch. Results (RFB log, screenshots, accessibility
@@ -208,12 +209,31 @@ def add_screen():
     axe("type", str(PORT))
     screenshot("editor")
     tap_id("sheet.confirm")
-    # Opening the screen while the editor sheet is still dismissing tears the new session down
-    # straight away (it shows "Disconnected"), so wait for the sheet to leave the tree and then
-    # for its dismissal animation to finish.
     wait_until(lambda ids, _: "sheet.confirm" not in ids and SCREEN_ID in ids,
                "the editor to close and the new screen card")
     time.sleep(1.0)
+
+
+def open_while_sheet_closes():
+    """Regression check for #40: opens the screen while the editor sheet is still closing.
+
+    SwiftUI then reports a disappear and an appear for the session view a few milliseconds
+    apart, which used to end the new session at once ("Disconnected", RFB `closed` right
+    after `pixelformat`). The card is only tappable by ID once the sheet is gone, so read its
+    frame first, then close the sheet and tap the card by coordinates in one AXe batch.
+    """
+    ids, _ = snapshot()
+    if SCREEN_ID not in ids:
+        raise Fail(f"{SCREEN_ID} missing from the library")
+    card_x, card_y, _ = ids[SCREEN_ID]
+    tap_id("library.new-screen")
+    wait_until(lambda ids, _: "sheet.close" in ids, "the screen editor")
+    time.sleep(1.0)  # let the sheet finish sliding in before reading its close button
+    ids = wait_until(lambda ids, _: "sheet.close" in ids, "the screen editor")
+    close_x, close_y, _ = ids["sheet.close"]
+    # The card tap must land inside the ~0.3 s dismissal animation.
+    axe("batch", "--step", f"tap -x {close_x:.1f} -y {close_y:.1f}", "--step", "sleep 0.1",
+        "--step", f"tap -x {card_x:.1f} -y {card_y:.1f}")
 
 
 _last_touch = 0.0
@@ -268,7 +288,6 @@ def burst(centre, points):
 def drive():
     global _last_touch
     connect_start = time.monotonic()
-    tap_id(SCREEN_ID)
     wait_until(lambda ids, _: "ring.move" in ids and "ring.modifiers" in ids,
                "the session ring (ring.move)", timeout=45)
     _last_touch = time.monotonic()  # the ring wakes itself when it appears
@@ -328,6 +347,7 @@ def main():
         build_and_launch()
         server = start_fake_server()
         add_screen()
+        open_while_sheet_closes()
         drive()
         check_log()
         log(f"PASS: flow 02 core assertions ({time.monotonic() - started:.0f}s, "
