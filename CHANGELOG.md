@@ -4,6 +4,12 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+- Clipboard Sync, a per-screen switch in the editor's Behavior group. It is off for new and existing screens: nothing from the iPhone clipboard goes to the Mac unless you use Send Clipboard to Mac (or the paste button), and text copied on the Mac is not written to the iPhone clipboard. Turned on, the clipboard syncs both ways as before ([#26](https://github.com/miketomkins/poltergeist/issues/26)).
+
+### Security
+- Whatever is already on the iPhone clipboard (a password, a one-time code) is no longer sent to the Mac when a session connects, even with Clipboard Sync on; only text copied after connecting is synced. This is an engine change in the fork, [miketomkins/royalvnc#1](https://github.com/miketomkins/royalvnc/pull/1), which also adds the one-off send used by Send Clipboard to Mac ([#26](https://github.com/miketomkins/poltergeist/issues/26)).
+
 ### Fixed
 - Opening a screen while the editor sheet is still closing (for example right after saving it) no longer ends the new session at once with "Disconnected" ([#40](https://github.com/miketomkins/poltergeist/issues/40)).
 

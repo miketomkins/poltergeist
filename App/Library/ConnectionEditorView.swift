@@ -21,6 +21,7 @@ struct ConnectionEditorView: View {
     @State private var groupID: UUID?
     @State private var controlMode: ControlMode
     @State private var observeOnly: Bool
+    @State private var clipboardSync: Bool
 
     @State private var didLoadPassword = false
     @State private var loadedPassword = ""
@@ -41,6 +42,7 @@ struct ConnectionEditorView: View {
         _groupID = State(initialValue: draft.groupID)
         _controlMode = State(initialValue: draft.controlMode)
         _observeOnly = State(initialValue: draft.observeOnly)
+        _clipboardSync = State(initialValue: draft.clipboardSync)
     }
 
     // MARK: Validation
@@ -145,8 +147,11 @@ struct ConnectionEditorView: View {
                 }
                 RowDivider()
                 IconToggleRow(title: "Observe Only", systemImage: "eye", isOn: $observeOnly)
+                RowDivider()
+                IconToggleRow(title: "Clipboard Sync", systemImage: "doc.on.clipboard", isOn: $clipboardSync)
+                    .disabled(observeOnly)
             } footer: {
-                Text("Observe only watches the screen without sending any input.")
+                Text(behaviorFooter)
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
@@ -162,6 +167,17 @@ struct ConnectionEditorView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+    }
+
+    private var behaviorFooter: String {
+        let observe = "Observe only watches the screen without sending any input."
+        if observeOnly {
+            return observe + " Nothing is copied while observing."
+        }
+        if clipboardSync {
+            return observe + " Clipboard sync copies text both ways while connected. Text already on the clipboard is not sent on connect."
+        }
+        return observe + " Clipboard sync is off: nothing is copied automatically. Use Send Clipboard to Mac in the session menu."
     }
 
     private var header: some View {
@@ -227,6 +243,7 @@ struct ConnectionEditorView: View {
         screen.groupID = groupID
         screen.controlMode = controlMode
         screen.observeOnly = observeOnly
+        screen.clipboardSync = clipboardSync
         store.upsert(screen)
         dismiss()
     }
