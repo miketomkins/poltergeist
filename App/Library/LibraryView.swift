@@ -37,6 +37,7 @@ struct LibraryView: View {
     @State private var browser = BonjourBrowser()
     @State private var editor: EditorTarget?
     @State private var sessionScreen: SavedScreen?
+    @State private var terminalScreen: SavedScreen?
     @State private var pendingDelete: SavedScreen?
     @State private var groupPrompt: GroupPrompt?
     @State private var groupName = ""
@@ -159,6 +160,23 @@ struct LibraryView: View {
             } message: { _ in
                 Text("The saved connection and its stored password will be removed.")
             }
+            .fullScreenCover(item: $terminalScreen) { screen in
+                TerminalSessionView(
+                    screen: screen,
+                    credentials: credentials,
+                    onUpdate: { updated in
+                        if isInLibrary(updated) {
+                            store.upsert(updated)
+                        }
+                    },
+                    onConnected: {
+                        if isInLibrary(screen) {
+                            store.markConnected(screenID: screen.id)
+                        }
+                    },
+                    onClose: { terminalScreen = nil }
+                )
+            }
         }
         .confirmationDialog(
             "Delete this group?",
@@ -220,7 +238,7 @@ struct LibraryView: View {
         }
         .onDisappear { browser.stop() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active && sessionScreen == nil {
+            if phase == .active && sessionScreen == nil && terminalScreen == nil {
                 browser.start()
             }
         }
@@ -365,12 +383,15 @@ struct LibraryView: View {
                         name: screen.name,
                         caption: screen.cardCaption,
                         symbolName: screen.os.symbolName,
-                        thumbnail: thumbnailImages.image(for: screen.id)
+                        thumbnail: screen.screenEnabled ? thumbnailImages.image(for: screen.id) : nil,
+                        showsTerminalBadge: screen.sshEnabled,
+                        isTerminalOnly: screen.opensTerminalOnTap
                     )
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(screen.name)
                 .accessibilityValue(screen.cardCaption)
+                .accessibilityHint(screen.opensTerminalOnTap ? "Opens a terminal." : "")
                 .accessibilityIdentifier(AXID.Library.screen(screen.name))
                 .contextMenu { screenActions(screen) }
             }
@@ -379,8 +400,15 @@ struct LibraryView: View {
 
     @ViewBuilder
     private func screenActions(_ screen: SavedScreen) -> some View {
-        Button { connect(screen) } label: {
-            Label("Connect", systemImage: "play.fill")
+        if screen.screenEnabled {
+            Button { connect(screen) } label: {
+                Label("Connect", systemImage: "play.fill")
+            }
+        }
+        if screen.sshEnabled {
+            Button { openTerminal(screen) } label: {
+                Label("Open Terminal", systemImage: "apple.terminal")
+            }
         }
         Button { edit(screen) } label: {
             Label("Edit", systemImage: "pencil")
@@ -487,10 +515,17 @@ struct LibraryView: View {
         .accessibilityIdentifier(AXID.Library.screen(screen.name))
         .contextMenu { screenActions(screen) }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            Button { connect(screen) } label: {
-                Label("Connect", systemImage: "play.fill")
+            if screen.opensTerminalOnTap {
+                Button { openTerminal(screen) } label: {
+                    Label("Open Terminal", systemImage: "apple.terminal")
+                }
+                .tint(.accentColor)
+            } else {
+                Button { connect(screen) } label: {
+                    Label("Connect", systemImage: "play.fill")
+                }
+                .tint(.accentColor)
             }
-            .tint(.accentColor)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button { pendingDelete = screen } label: {
@@ -590,9 +625,20 @@ struct LibraryView: View {
     }
 
     private func connect(_ screen: SavedScreen) {
+        // A terminal-only computer has no screen: tapping it opens the terminal.
+        if screen.opensTerminalOnTap {
+            openTerminal(screen)
+            return
+        }
+        guard screen.screenEnabled else { return }
         // The library records the connection when the session actually connects (see
         // SessionView's onConnected), not on tap, so failed or cancelled attempts don't count.
         sessionScreen = screen
+    }
+
+    private func openTerminal(_ screen: SavedScreen) {
+        // Read the latest copy: the trusted key may have been saved by an earlier terminal.
+        terminalScreen = store.screens.first { $0.id == screen.id } ?? screen
     }
 
     private func connectToNearby(_ discovered: DiscoveredHost) {
@@ -618,9 +664,7 @@ struct LibraryView: View {
         copy.lastConnectedAt = nil
         copy.connectionCount = 0
         copy.sortIndex = nextScreenSortIndex()
-        if let stored = try? credentials.password(for: screen.id) {
-            _ = try? credentials.setPassword(stored, for: copy.id)
-        }
+        credentials.copyPasswords(from: screen.id, to: copy.id)
         store.upsert(copy)
     }
 
@@ -632,7 +676,7 @@ struct LibraryView: View {
 
     private func delete(_ screen: SavedScreen) {
         store.delete(screenID: screen.id)
-        _ = try? credentials.setPassword(nil, for: screen.id)
+        _ = try? credentials.removeAllPasswords(for: screen.id)
     }
 
     private func beginNewGroup() {

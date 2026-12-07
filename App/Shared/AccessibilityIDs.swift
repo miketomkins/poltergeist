@@ -37,6 +37,16 @@ enum AXID {
         static let endedRetry = "session.ended.retry"
     }
 
+    enum Terminal {
+        static let view = "terminal.view"
+        static let close = "terminal.close"
+        static let status = "terminal.status"
+        static let reconnect = "terminal.reconnect"
+        static let ctrl = "terminal.ctrl"
+        static let hideKeyboard = "terminal.hide-keyboard"
+        static func key(_ name: String) -> String { "terminal.key.\(slug(name))" }
+    }
+
     enum Ring {
         static let moveHandle = "ring.move"
         static let closeModifiers = "ring.modifiers.close"

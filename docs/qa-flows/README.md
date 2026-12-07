@@ -89,13 +89,14 @@ PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
 | Saved screen (card or row) | `screen.<name-slug>` (for example `screen.fake-mac`) |
 | Nearby Mac | `nearby.<name-slug>`, `nearby.<name-slug>.save` |
 | Sheets | `sheet.close`, `sheet.confirm` |
-| Text fields | `field.name`, `field.host`, `field.port`, `field.username`, `field.password` |
+| Text fields | `field.name`, `field.host`, `field.screen-port`, `field.ssh-port`, `field.username`, `field.password`, `field.ssh-username` |
 | Pickers | `picker.operating-system`, `picker.group`, `picker.control-mode` |
-| Toggles | `toggle.observe-only`, `toggle.clipboard-sync`, `toggle.save-password` |
-| Action rows | `action.remove-saved-password` |
+| Toggles | `toggle.screen`, `toggle.terminal`, `toggle.observe-only`, `toggle.clipboard-sync`, `toggle.save-password` |
+| Action rows | `action.remove-saved-password`, `action.forget-trusted-key` |
 | Connecting overlay | `session.connecting.cancel` |
 | Failed session | `session.ended.close`, `session.ended.retry` |
 | Floating ring | `ring.move`, `ring.keyboard`, `ring.modifiers`, `ring.shortcuts`, `ring.options`, `ring.modifiers.close`, `ring.modifier.<shift/control/option/command>`, `ring.key.<tab/returnkey/delete/space>` |
+| Terminal | `terminal.view`, `terminal.close`, `terminal.status`, `terminal.reconnect`, `terminal.ctrl`, `terminal.hide-keyboard`, `terminal.key.<escape/tab/up/down/left/right/pipe/tilde/slash>`; the ended state reuses `session.ended.close` |
 | Docked toolbar | `toolbar.keyboard`, `toolbar.paste`, `toolbar.options`, `toolbar.modifier.<key>`, `toolbar.key.<key>` |
 
 A slug is the name in lowercase, with each run of non-alphanumeric characters replaced by `-`. So "Mike’s Mac mini" becomes `mike-s-mac-mini`. All IDs are defined in `App/Shared/AccessibilityIDs.swift`.
@@ -108,3 +109,4 @@ A slug is the name in lowercase, with each run of non-alphanumeric characters re
 4. [04-appearance-sweep.md](04-appearance-sweep.md): dark, light and the largest text size on the main screens
 5. [05-address-change.md](05-address-change.md): the saved password is held back behind an alert when the host's address changed
 6. [06-clipboard-sync.md](06-clipboard-sync.md): clipboard sync off sends nothing on its own; on, it never sends what was already on the clipboard
+7. [07-terminal.md](07-terminal.md): terminal-only computer, host key trust before any password, key bar bytes, changed key, wrong password, background (needs `scripts/qa/fake_ssh.py`)

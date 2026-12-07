@@ -20,6 +20,25 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Run PoltergeistCore tests
         run: swift test --package-path Packages/PoltergeistCore
+      # PoltergeistSSH's live tests run against scripts/qa/fake_ssh.py (paramiko, pinned).
+      - name: Start fake SSH servers
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/sshvenv"
+          "$RUNNER_TEMP/sshvenv/bin/pip" install --quiet paramiko==5.1.0
+          "$RUNNER_TEMP/sshvenv/bin/python" -I scripts/qa/fake_ssh.py 2299 "$RUNNER_TEMP/ssh.jsonl" > "$RUNNER_TEMP/ssh.out" 2>&1 &
+          "$RUNNER_TEMP/sshvenv/bin/python" -I scripts/qa/fake_ssh.py 2298 "$RUNNER_TEMP/ssh-keys.jsonl" --keys-only > "$RUNNER_TEMP/ssh-keys.out" 2>&1 &
+          for i in $(seq 1 30); do
+            grep -q listening "$RUNNER_TEMP/ssh.jsonl" 2>/dev/null && grep -q listening "$RUNNER_TEMP/ssh-keys.jsonl" 2>/dev/null && exit 0
+            sleep 1
+          done
+          echo "fake SSH servers did not start"; cat "$RUNNER_TEMP"/ssh*.out; exit 1
+      - name: Run PoltergeistSSH tests
+        env:
+          PG_FAKE_SSH_PORT: "2299"
+          PG_FAKE_SSH_LOG: ${{ runner.temp }}/ssh.jsonl
+          PG_FAKE_SSH_KEYS_PORT: "2298"
+        run: swift test --package-path Packages/PoltergeistSSH
 
   app-build:
     name: app-build
@@ -37,8 +56,8 @@ jobs:
           xcodebuild \
             -project Poltergeist.xcodeproj \
             -scheme Poltergeist \
-            -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
+            -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee build.log | tail -n 100
       - name: Show errors

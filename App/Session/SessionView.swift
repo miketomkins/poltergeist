@@ -379,7 +379,27 @@ final class BackgroundGrace {
         timer?.cancel()
         timer = nil
         onExpire = nil
+        asyncExpire = nil
         endBackgroundTask()
+    }
+
+    private var asyncExpire: (@MainActor () async -> Void)?
+
+    /// Like `begin`, but keeps the background task alive until `onExpire` finishes, so a
+    /// clean network close actually goes out before the app is suspended.
+    func beginAsync(onExpire: @escaping @MainActor () async -> Void) {
+        begin { [weak self] in
+            guard let self else { return }
+            // `expire` ends the background task right after this returns; take it over.
+            let taskID = self.taskID
+            self.taskID = .invalid
+            Task { @MainActor in
+                await onExpire()
+                if taskID != .invalid {
+                    UIApplication.shared.endBackgroundTask(taskID)
+                }
+            }
+        }
     }
 
     private func expire() {

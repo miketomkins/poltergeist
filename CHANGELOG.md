@@ -5,6 +5,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Added
+- Terminal: open an SSH command line on a saved computer, including computers with no screen at all, such as a headless Linux box or Raspberry Pi. Each entry has Screen and Terminal switches (at least one on); a terminal-only card shows a `>_` tile and opens the terminal on tap, and a computer with both gets Open Terminal in its menu. The terminal has a key bar (esc, sticky ctrl, tab, repeating arrows, `|` `~` `/`), pinch to resize the text, and Reconnect after the app has been in the background. The first connection shows the computer's key fingerprint and sends no password until you trust it; a changed key blocks the connection, and Edit Computer can forget the trusted key. Password sign-in only for now ([#49](https://github.com/miketomkins/poltergeist/issues/49)).
 - Clipboard Sync, a per-screen switch in the editor's Behavior group. It is off for new and existing screens: nothing from the iPhone clipboard goes to the Mac unless you use Send Clipboard to Mac (or the paste button), and text copied on the Mac is not written to the iPhone clipboard. Turned on, the clipboard syncs both ways as before ([#26](https://github.com/miketomkins/poltergeist/issues/26)).
 
 ### Security
@@ -18,6 +19,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 - The VNC engine (RoyalVNCKit) now comes from Poltergeist's own fork, [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc), pinned to the same revision as before, so engine security fixes can land there. No behavior change ([#27](https://github.com/miketomkins/poltergeist/issues/27)).
 
 ### CI
+- The `core-tests` job also runs the new PoltergeistSSH package's tests against a scripted SSH server (`scripts/qa/fake_ssh.py`), and app builds pass `-skipPackagePluginValidation` for SwiftTerm's build-info plugin ([#49](https://github.com/miketomkins/poltergeist/issues/49)).
 - A new `qa-flow` CI job runs the core of QA flow 02 in the iOS Simulator on every push and pull request. It checks the ring's keysym order, that ring taps send no clicks, and that a canvas tap is a left click ([#33](https://github.com/miketomkins/poltergeist/issues/33)).
 - The `qa-flow` job also opens the screen while the editor sheet is still closing and expects a live session ([#40](https://github.com/miketomkins/poltergeist/issues/40)).
 
