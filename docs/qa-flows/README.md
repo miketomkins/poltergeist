@@ -26,6 +26,33 @@ Flow 05 runs it with a third argument, `vnc-auth`, so the server asks for a pass
 
 Stop it when the run ends.
 
+### Chaos modes
+
+For connection-failure QA, add `--chaos=<mode>` to the fake server command. Chaos is opt-in: without this flag the server's protocol bytes and normal behavior are unchanged. Each fired mode records `{"event":"chaos","mode":"<mode>"}` in the JSON-lines log.
+
+```sh
+python3 scripts/qa/fake_rfb.py 5901 /tmp/rfb-events.jsonl --chaos=drop-after-frame &
+```
+
+| Mode | Server behavior |
+|---|---|
+| `drop-after-frame` | Closes the socket immediately after its first complete framebuffer update. |
+| `midframe` | Sends a framebuffer-update header and roughly half its pixel data, then closes the socket. |
+| `slow` | Waits two seconds before every full framebuffer update, then writes it in small chunks with short pauses. |
+| `garbage` | Sends a complete first frame, then an invalid server-message type while keeping the socket open. |
+
+The optional flag can be combined with the existing positional `vnc-auth` argument:
+
+```sh
+python3 scripts/qa/fake_rfb.py 5901 /tmp/rfb-events.jsonl vnc-auth --chaos=slow &
+```
+
+Run the server contract tests before relying on a mode:
+
+```sh
+python3 scripts/qa/test_fake_rfb.py
+```
+
 ## Flow 02 in CI
 
 The `qa-flow` CI job runs the core of flow 02 on every push and pull request with [`scripts/qa/ci_flow02.py`](../../scripts/qa/ci_flow02.py). It erases and boots an iPhone Simulator, builds and installs the app, starts `fake_rfb.py`, adds `127.0.0.1:5901` through the editor, connects, and checks from the event log:

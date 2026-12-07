@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Contract tests for fake_rfb chaos modes; uses only Python's standard library."""
+import json
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SERVER = ROOT / "scripts" / "qa" / "fake_rfb.py"
+
+
+class RFBClient:
+    def __init__(self, port):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=5)
+        self.sock.settimeout(5)
+        self.sock.sendall(self.read_exact(12))  # ProtocolVersion echo
+        self.assert_equal(self.read_exact(2), b"\x01\x01")
+        self.sock.sendall(b"\x01")
+        self.assert_equal(self.read_exact(4), b"\0\0\0\0")
+        self.sock.sendall(b"\x01")
+        header = self.read_exact(24)
+        self.width, self.height = struct.unpack(">HH", header[:4])
+        self.name = self.read_exact(struct.unpack(">I", header[20:24])[0])
+        self.send_pixel_format()
+
+    @staticmethod
+    def assert_equal(actual, expected):
+        if actual != expected:
+            raise AssertionError(f"expected {expected!r}, got {actual!r}")
+
+    def read_exact(self, length):
+        data = bytearray()
+        while len(data) < length:
+            chunk = self.sock.recv(length - len(data))
+            if not chunk:
+                raise EOFError(f"socket closed after {len(data)}/{length} bytes")
+            data.extend(chunk)
+        return bytes(data)
+
+    def send_pixel_format(self):
+        self.sock.sendall(b"\0\0\0\0" + struct.pack(">BBBBHHHBBB3x", 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
+
+    def request_frame(self):
+        self.sock.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, self.width, self.height))
+
+    def read_frame_prefix(self):
+        self.assert_equal(self.read_exact(1), b"\0")
+        self.assert_equal(self.read_exact(3), b"\0\0\x01")
+        x, y, width, height, encoding = struct.unpack(">HHHHi", self.read_exact(12))
+        self.assert_equal((x, y, width, height, encoding), (0, 0, self.width, self.height, 0))
+        return width * height * 4
+
+
+class FakeRFBTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log = Path(self.tmp.name) / "events.jsonl"
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        self.port = listener.getsockname()[1]
+        listener.close()
+        self.proc = None
+        self.client = None
+
+    def tearDown(self):
+        if self.client:
+            self.client.sock.close()
+        if self.proc:
+            self.proc.terminate()
+            self.proc.wait(timeout=5)
+            if self.proc.stdout:
+                self.proc.stdout.close()
+            if self.proc.stderr:
+                self.proc.stderr.close()
+        self.tmp.cleanup()
+
+    def start(self, mode=None):
+        command = [sys.executable, str(SERVER), str(self.port), str(self.log)]
+        if mode:
+            command.append(f"--chaos={mode}")
+        self.proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        line = self.proc.stdout.readline().strip()
+        self.assertIn("listening on 127.0.0.1", line)
+
+    def events(self):
+        deadline = time.monotonic() + 2
+        events = []
+        while time.monotonic() < deadline:
+            if self.log.exists():
+                events = [json.loads(line) for line in self.log.read_text().splitlines()]
+                if any(event.get("event") == "chaos" for event in events):
+                    return events
+            time.sleep(0.01)
+        return events
+
+    def test_default_sends_one_clean_frame(self):
+        self.start()
+        client = self.client = RFBClient(self.port)
+        client.request_frame()
+        pixels = client.read_exact(client.read_frame_prefix())
+        self.assertEqual(len(pixels), 1440 * 900 * 4)
+        self.assertEqual(client.name, b"Fake Mac")
+        client.sock.close()
+
+    def test_drop_after_frame_logs_then_closes(self):
+        self.start("drop-after-frame")
+        client = self.client = RFBClient(self.port)
+        client.request_frame()
+        client.read_exact(client.read_frame_prefix())
+        self.assertEqual(client.sock.recv(1), b"")
+        self.assertIn({"event": "chaos", "mode": "drop-after-frame"}, [{k: v for k, v in event.items() if k != "t"} for event in self.events()])
+
+    def test_midframe_sends_partial_pixels_then_closes(self):
+        self.start("midframe")
+        client = self.client = RFBClient(self.port)
+        client.request_frame()
+        pixels = client.read_frame_prefix()
+        partial = client.sock.recv(pixels)
+        self.assertGreater(len(partial), 0)
+        self.assertLess(len(partial), pixels)
+        while client.sock.recv(65536):
+            pass
+        self.assertIn({"event": "chaos", "mode": "midframe"}, [{k: v for k, v in event.items() if k != "t"} for event in self.events()])
+
+    def test_slow_delays_and_chunks_full_frame(self):
+        self.start("slow")
+        client = self.client = RFBClient(self.port)
+        started = time.monotonic()
+        client.request_frame()
+        pixels = client.read_frame_prefix()
+        self.assertGreaterEqual(time.monotonic() - started, 1.8)
+        received = bytearray()
+        chunks = 0
+        while len(received) < pixels:
+            received.extend(client.sock.recv(min(65536, pixels - len(received))))
+            chunks += 1
+        self.assertGreater(chunks, 1)
+        self.assertIn({"event": "chaos", "mode": "slow"}, [{k: v for k, v in event.items() if k != "t"} for event in self.events()])
+
+    def test_garbage_sends_invalid_message_and_keeps_socket_open(self):
+        self.start("garbage")
+        client = self.client = RFBClient(self.port)
+        client.request_frame()
+        client.read_exact(client.read_frame_prefix())
+        self.assertEqual(client.read_exact(1), b"\xff")
+        client.sock.settimeout(0.1)
+        with self.assertRaises(socket.timeout):
+            client.sock.recv(1)
+        self.assertIn({"event": "chaos", "mode": "garbage"}, [{k: v for k, v in event.items() if k != "t"} for event in self.events()])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
