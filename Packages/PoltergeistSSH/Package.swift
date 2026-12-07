@@ -2,7 +2,7 @@
 import PackageDescription
 
 // The only module that imports Citadel (SSH), the same way the VNC engine is confined to
-// App/Session. Versions are exact; Package.resolved records the revisions reviewed in #49:
+// App/Session. Citadel and swift-nio-ssh are exact; these are the revisions reviewed in #49:
 //   Citadel 0.12.1          ae8562f895de06ccb86fdb1cbb65fd99c8976e12
 //   swift-nio-ssh 0.3.8     053c2aaa300c8c5bca0f3ed39b2eacfa6de07615 (Wellz26 fork, Citadel's pick)
 let package = Package(
