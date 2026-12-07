@@ -7,7 +7,7 @@ Scoped on 2026-12-03: personal use, not a commercial product. An iPhone and iPad
 | layer | choice | why |
 | --- | --- | --- |
 | app | SwiftUI on iOS and iPadOS 17, UIKit for the framebuffer view | gestures, hardware keyboard and pointer input need UIKit; everything else is forms and lists |
-| protocol engine | RoyalVNCKit (MIT), from the fork [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc), pinned by revision 090b96e | implements RFB plus Apple Remote Desktop authentication, so no protocol reverse engineering. Upstream was archived on 2026-10-05, so Poltergeist depends on its own fork and wraps it behind `RemoteSession` so it can still be replaced |
+| protocol engine | RoyalVNCKit (MIT), from the fork [miketomkins/royalvnc](https://github.com/miketomkins/royalvnc), pinned by exact revision in `project.yml` | implements RFB plus Apple Remote Desktop authentication, so no protocol reverse engineering. Upstream was archived on 2026-10-05, so Poltergeist depends on its own fork and wraps it behind `RemoteSession` so it can still be replaced |
 | core logic | local Swift package `PoltergeistCore` | models, persistence, keysyms, modifier latching, viewport and trackpad math, all unit testable without a device |
 | persistence | one JSON file in Application Support | two small tables; a database would be overhead |
 | secrets | iOS Keychain, generic password per screen | passwords never touch the JSON file |

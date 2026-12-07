@@ -23,7 +23,7 @@ v0.1, the first slice.
 - Standard-quality Screen Sharing only.
 - No audio.
 - High Performance mode is not supported.
-- Touch mode and Trackpad mode, on-screen and hardware keyboard, modifier keys, plain text clipboard, observe-only.
+- Touch mode and Trackpad mode, on-screen and hardware keyboard, modifier keys, plain text clipboard (two-way sync is a per-screen switch, off by default; Send Clipboard to Mac always works), observe-only.
 - A library of saved screens with groups, plus Bonjour discovery of Macs on the local network.
 
 ## Build

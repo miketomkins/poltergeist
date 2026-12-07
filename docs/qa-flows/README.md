@@ -64,7 +64,7 @@ PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
 | Sheets | `sheet.close`, `sheet.confirm` |
 | Text fields | `field.name`, `field.host`, `field.port`, `field.username`, `field.password` |
 | Pickers | `picker.operating-system`, `picker.group`, `picker.control-mode` |
-| Toggles | `toggle.observe-only`, `toggle.save-password` |
+| Toggles | `toggle.observe-only`, `toggle.clipboard-sync`, `toggle.save-password` |
 | Action rows | `action.remove-saved-password` |
 | Connecting overlay | `session.connecting.cancel` |
 | Failed session | `session.ended.close`, `session.ended.retry` |
@@ -80,3 +80,4 @@ A slug is the name in lowercase, with each run of non-alphanumeric characters re
 3. [03-connection-failure.md](03-connection-failure.md): an unreachable host, the error screen, Retry and Close
 4. [04-appearance-sweep.md](04-appearance-sweep.md): dark, light and the largest text size on the main screens
 5. [05-address-change.md](05-address-change.md): the saved password is held back behind an alert when the host's address changed
+6. [06-clipboard-sync.md](06-clipboard-sync.md): clipboard sync off sends nothing on its own; on, it never sends what was already on the clipboard

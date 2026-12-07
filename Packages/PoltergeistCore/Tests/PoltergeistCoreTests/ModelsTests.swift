@@ -48,6 +48,39 @@ final class ModelsTests: XCTestCase {
         XCTAssertEqual(decoded.connectionCount, 3)
     }
 
+    func testClipboardSyncDefaultsOff() {
+        let screen = SavedScreen(name: "New", host: "h")
+        XCTAssertFalse(screen.clipboardSync)
+        XCTAssertFalse(screen.redirectsClipboard)
+    }
+
+    func testLibraryWithoutClipboardSyncDecodesAsOff() throws {
+        // A 0.7 library entry: no clipboardSync key. Existing screens must not start syncing.
+        let json = """
+        {"id":"\(UUID().uuidString)","name":"Old","host":"old.local","port":5900,"os":"mac",
+         "username":"","controlMode":"touch","observeOnly":false,"sortIndex":0,"connectionCount":3,
+         "knownAddresses":["10.0.0.2"]}
+        """
+        let decoded = try JSONDecoder().decode(SavedScreen.self, from: Data(json.utf8))
+        XCTAssertFalse(decoded.clipboardSync)
+        XCTAssertEqual(decoded.knownAddresses, ["10.0.0.2"])
+        XCTAssertEqual(decoded.connectionCount, 3)
+    }
+
+    func testClipboardSyncRoundTrip() throws {
+        let screen = SavedScreen(name: "Mac", host: "mac.example", clipboardSync: true)
+        let data = try JSONEncoder().encode(screen)
+        let decoded = try JSONDecoder().decode(SavedScreen.self, from: data)
+        XCTAssertTrue(decoded.clipboardSync)
+        XCTAssertEqual(decoded, screen)
+    }
+
+    func testClipboardRedirectionNeedsSyncAndControl() {
+        XCTAssertTrue(SavedScreen(name: "A", host: "h", clipboardSync: true).redirectsClipboard)
+        XCTAssertFalse(SavedScreen(name: "B", host: "h", observeOnly: true, clipboardSync: true).redirectsClipboard)
+        XCTAssertFalse(SavedScreen(name: "C", host: "h", observeOnly: false, clipboardSync: false).redirectsClipboard)
+    }
+
     func testScreenGroupCodableRoundTrip() throws {
         let group = ScreenGroup(name: "Office", sortIndex: 2)
         let data = try JSONEncoder().encode(group)

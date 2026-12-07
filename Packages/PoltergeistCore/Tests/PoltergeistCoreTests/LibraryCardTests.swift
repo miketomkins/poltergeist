@@ -44,6 +44,7 @@ final class LibraryCardTests: XCTestCase {
         let store = LibraryStore(fileURL: fileURL, thumbnails: ThumbnailStore(directory: directory))
         XCTAssertEqual(store.screens.map(\.name), ["Studio"])
         XCTAssertEqual(store.screens.first?.connectionCount, 0)
+        XCTAssertEqual(store.screens.first?.clipboardSync, false)
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.appendingPathExtension("bak").path))
     }
 

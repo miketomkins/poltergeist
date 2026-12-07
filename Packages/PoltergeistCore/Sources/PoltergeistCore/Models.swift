@@ -40,11 +40,19 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
     /// before the saved password goes to a changed address (see `AddressTrust`). Added in 0.7;
     /// older library files have no value and decode as empty.
     public var knownAddresses: [String]
+    /// Two-way clipboard sync with the remote computer while a session is open. Off by
+    /// default: nothing from the local clipboard is sent unless the user sends it explicitly.
+    /// Added in 0.8; older library files have no value and decode as off.
+    public var clipboardSync: Bool
+
+    /// Whether the engine should redirect the clipboard: only when sync is on and the screen
+    /// is opened for control (an observe-only session sends nothing).
+    public var redirectsClipboard: Bool { clipboardSync && !observeOnly }
 
     public init(id: UUID = UUID(), name: String, host: String, port: Int = 5900, os: RemoteOS = .mac,
                 username: String = "", groupID: UUID? = nil, controlMode: ControlMode = .touch,
                 observeOnly: Bool = false, lastConnectedAt: Date? = nil, sortIndex: Int = 0,
-                connectionCount: Int = 0, knownAddresses: [String] = []) {
+                connectionCount: Int = 0, knownAddresses: [String] = [], clipboardSync: Bool = false) {
         self.id = id
         self.name = name
         self.host = host
@@ -58,11 +66,12 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         self.sortIndex = sortIndex
         self.connectionCount = connectionCount
         self.knownAddresses = knownAddresses
+        self.clipboardSync = clipboardSync
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, os, username, groupID, controlMode, observeOnly
-        case lastConnectedAt, sortIndex, connectionCount, knownAddresses
+        case lastConnectedAt, sortIndex, connectionCount, knownAddresses, clipboardSync
     }
 
     public init(from decoder: Decoder) throws {
@@ -80,6 +89,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         sortIndex = try container.decode(Int.self, forKey: .sortIndex)
         connectionCount = try container.decodeIfPresent(Int.self, forKey: .connectionCount) ?? 0
         knownAddresses = try container.decodeIfPresent([String].self, forKey: .knownAddresses) ?? []
+        clipboardSync = try container.decodeIfPresent(Bool.self, forKey: .clipboardSync) ?? false
     }
 }
 

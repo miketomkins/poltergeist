@@ -128,7 +128,6 @@ final class RemoteSession {
     @ObservationIgnored private var disconnectMessage: String?
     @ObservationIgnored private var wasConnectedThisAttempt = false
     @ObservationIgnored private var dragModifiers: [ModifierKey] = []
-    @ObservationIgnored private var lastSentClipboardText: String?
     @ObservationIgnored private var pasteboardObserver: NSObjectProtocol?
 
     /// How long the address lookup may hold back the saved password before it counts as
@@ -387,13 +386,11 @@ final class RemoteSession {
 
     // MARK: - Clipboard
 
-    /// Puts text on the remote clipboard. RoyalVNCKit has no direct "send clipboard" API: it
-    /// watches the local general pasteboard while connected and forwards changes to the
-    /// server, so the text is placed on the local pasteboard and the engine sends it.
+    /// Puts text on the remote clipboard once, whether or not clipboard sync is on. The text
+    /// goes straight to the engine; the local pasteboard is neither read nor written here.
     func sendClipboard(_ text: String) {
-        guard canSendInput, !text.isEmpty else { return }
-        lastSentClipboardText = text
-        UIPasteboard.general.string = text
+        guard canSendInput, !text.isEmpty, let connection else { return }
+        connection.sendClipboardText(text)
     }
 
     // MARK: - Attempts
@@ -438,7 +435,10 @@ final class RemoteSession {
             isScalingEnabled: false,
             useDisplayLink: false,
             inputMode: inputMode,
-            isClipboardRedirectionEnabled: !screen.observeOnly,
+            // Off unless the screen has Clipboard Sync on. With redirection on, the engine
+            // polls the general pasteboard while connected and sends changes made after
+            // connecting, and writes text from the server into it.
+            isClipboardRedirectionEnabled: screen.redirectsClipboard,
             colorDepth: .depth24Bit,
             frameEncodings: .default
         )
@@ -646,7 +646,7 @@ final class RemoteSession {
     // MARK: - Pasteboard
 
     private func startPasteboardObservation() {
-        guard pasteboardObserver == nil, !screen.observeOnly else { return }
+        guard pasteboardObserver == nil, screen.redirectsClipboard else { return }
         pasteboardObserver = NotificationCenter.default.addObserver(
             forName: UIPasteboard.changedNotification,
             object: nil,
@@ -659,14 +659,12 @@ final class RemoteSession {
     }
 
     private func pasteboardDidChange() {
-        // Only changes made inside this app are reported, which while a session is open
-        // means text the engine received from the server (or text we sent ourselves).
+        // Observed only while Clipboard Sync is on. This notification fires only for changes
+        // made inside this app, which while a session is open means text the engine received
+        // from the server. (The engine separately polls the pasteboard for changes made
+        // anywhere, including other apps, and sends those to the server.)
         guard state == .connected else { return }
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
-        if text == lastSentClipboardText {
-            lastSentClipboardText = nil
-            return
-        }
         remoteClipboardText = text
         remoteClipboardEventCount += 1
     }
