@@ -35,7 +35,11 @@ BUNDLE_ID = "com.miketomkins.poltergeist"
 PORT = 5901
 SCREEN_ID = "screen.fake-mac"
 # The ring goes idle 4 s after the last touch and its items shrink from 44 pt to 22 pt.
+ITEM_SIZE = 44.0
 AWAKE_MIN_WIDTH = 40
+IDLE_AFTER = 5.0
+# Wait after the wake tap for the ring's spring animation (~0.32 s response) to settle.
+WAKE_SETTLE = 0.7
 # Spacing for coordinate-tap bursts (docs/qa-flows/02, "Ring timing").
 BURST_GAP = 0.3
 
@@ -212,43 +216,75 @@ def add_screen():
     time.sleep(1.0)
 
 
-def awake_ring():
-    """Returns a snapshot taken while the main ring is awake (items at full size)."""
-    ids = wait_until(lambda ids, _: "ring.move" in ids and "ring.modifiers" in ids,
-                     "the session ring (ring.move)", timeout=45)
-    if ids["ring.modifiers"][2] < AWAKE_MIN_WIDTH:
-        tap_xy(ids["ring.move"])  # the first tap on an idle ring only wakes it
-        time.sleep(0.6)
+_last_touch = 0.0
+
+
+def idle_ring_points(needed):
+    """Waits until the ring is idle, reads its frames once and returns the awake centre of
+    each needed item.
+
+    describe-ui can take several seconds on a hosted runner, longer than the ring stays
+    awake, so frames read "while awake" are stale by the time a tap lands. Instead let the
+    ring go idle on purpose (no touches for > 4 s), read the shrunken frames, and scale each
+    item's offset from the ring centre back to full size. The next burst then starts with a
+    wake tap on the centre, which on an idle ring only wakes it.
+    """
+    widths = []
+    for _ in range(3):
+        wait = IDLE_AFTER - (time.monotonic() - _last_touch)
+        if wait > 0:
+            time.sleep(wait)
         ids, _ = snapshot()
-        if ids.get("ring.modifiers", (0, 0, 0))[2] < AWAKE_MIN_WIDTH:
-            raise Fail("could not wake the ring")
-    return ids
+        centre_id = "ring.move" if "ring.move" in ids else "ring.modifiers.close"
+        if centre_id not in ids or any(n not in ids for n in needed):
+            raise Fail(f"ring items missing: wanted {needed} around {centre_id}")
+        widths = [ids[n][2] for n in needed]
+        if all(w < AWAKE_MIN_WIDTH for w in widths):
+            cx, cy, _ = ids[centre_id]
+            points = {}
+            for n in needed:
+                x, y, w = ids[n]
+                scale = ITEM_SIZE / w
+                points[n] = (cx + (x - cx) * scale, cy + (y - cy) * scale)
+            return (cx, cy), points
+    raise Fail(f"the ring never went idle; item widths {widths}")
+
+
+def burst(centre, points):
+    """One AXe process: wake the idle ring, then tap each point with BURST_GAP between."""
+    global _last_touch
+    steps = [f"tap -x {centre[0]:.1f} -y {centre[1]:.1f}", f"sleep {WAKE_SETTLE}"]
+    for i, p in enumerate(points):
+        if i:
+            steps.append(f"sleep {BURST_GAP}")
+        steps.append(f"tap -x {p[0]:.1f} -y {p[1]:.1f}")
+    args = ["batch"]
+    for step in steps:
+        args += ["--step", step]
+    axe(*args)
+    _last_touch = time.monotonic()
 
 
 def drive():
+    global _last_touch
     connect_start = time.monotonic()
     tap_id(SCREEN_ID)
-    ids = awake_ring()
+    wait_until(lambda ids, _: "ring.move" in ids and "ring.modifiers" in ids,
+               "the session ring (ring.move)", timeout=45)
+    _last_touch = time.monotonic()  # the ring wakes itself when it appears
     log(f"connected in {time.monotonic() - connect_start:.1f}s")
     screenshot("connected")
     if any(e["event"] == "closed" for e in rfb_events()):
         raise Fail("the app closed the RFB connection right after connecting")
 
-    # Open the modifier ring, then read its awake frames once.
-    tap_xy(ids["ring.modifiers"][:2])
-    time.sleep(0.6)  # spring animation
-    ids, _ = snapshot()
-    for needed in ("ring.key.tab", "ring.modifier.command"):
-        if needed not in ids or ids[needed][2] < AWAKE_MIN_WIDTH:
-            raise Fail(f"{needed} missing or not awake on the modifier ring")
-    tab, command = ids["ring.key.tab"][:2], ids["ring.modifier.command"][:2]
+    # Open the modifier ring.
+    centre, points = idle_ring_points(["ring.modifiers"])
+    burst(centre, [points["ring.modifiers"]])
 
-    # One burst: Tab, then Command (latched for one key) + Tab.
-    tap_xy(tab)
-    time.sleep(BURST_GAP)
-    tap_xy(command)
-    time.sleep(BURST_GAP)
-    tap_xy(tab)
+    # Tab, then Command (latched for one key) + Tab.
+    centre, points = idle_ring_points(["ring.key.tab", "ring.modifier.command"])
+    tab, command = points["ring.key.tab"], points["ring.modifier.command"]
+    burst(centre, [tab, command, tab])
     time.sleep(0.8)
     screenshot("after-keys")
     ring_pointers = [e for e in rfb_events() if e["event"] == "pointer"]
