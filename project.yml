@@ -63,9 +63,9 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
-        # Only standard OS / authentication crypto (ARD login); skips the
-        # per-build export-compliance prompt in TestFlight.
-        ITSAppUsesNonExemptEncryption: false
+        # No ITSAppUsesNonExemptEncryption: since 0.9 the SSH terminal encrypts session
+        # traffic with its own crypto (Citadel / swift-crypto), so export compliance is
+        # answered in App Store Connect rather than declared here (#52).
         NSLocalNetworkUsageDescription: "Poltergeist uses the local network to find Macs that have Screen Sharing turned on and to connect to them."
         NSBonjourServices:
           - _rfb._tcp
@@ -92,7 +92,7 @@ targets:
         # The only place the app version is set. Bump it in every PR that changes
         # the app (patch for fixes, minor for features). The upload script sets
         # CURRENT_PROJECT_VERSION to a UTC timestamp for each TestFlight build.
-        MARKETING_VERSION: "0.9.0"
+        MARKETING_VERSION: "0.9.1"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6JD5Q2TT55
