@@ -4,6 +4,10 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-07
+
+TestFlight build 0.9.1, build 202612080416.
+
 ### Changed
 - The app no longer declares that it uses no non-exempt encryption: the SSH terminal encrypts its sessions, so export compliance is now answered in App Store Connect for each build ([#52](https://github.com/miketomkins/poltergeist/issues/52)).
 
