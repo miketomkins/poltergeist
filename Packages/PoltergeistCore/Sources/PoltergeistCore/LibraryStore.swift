@@ -24,6 +24,9 @@ public final class LibraryStore {
     private struct Snapshot: Codable {
         var screens: [SavedScreen]
         var groups: [ScreenGroup]
+        // Older libraries use screen IDs for JPEG names. Rotate only on destination
+        // edits, in the same atomic write as the edit, before cleaning up old files.
+        var previewKeys: [UUID: UUID]?
     }
 
     public init(fileURL: URL? = nil, thumbnails: ThumbnailStore? = nil,
@@ -56,29 +59,36 @@ public final class LibraryStore {
 
     @discardableResult
     public func upsert(_ screen: SavedScreen) -> Bool {
-        var changedDestination = false
+        let oldKey = previewCacheKey(for: screen.id)
         let saved = commit { snapshot in
             if let index = snapshot.screens.firstIndex(where: { $0.id == screen.id }) {
                 let previous = snapshot.screens[index]
-                changedDestination = !screen.hasSameHost(as: previous) || screen.port != previous.port
+                let changedDestination = !screen.hasSameHost(as: previous) || screen.port != previous.port
                     || screen.username != previous.username || screen.screenEnabled != previous.screenEnabled
+                if changedDestination {
+                    var keys = snapshot.previewKeys ?? [:]
+                    keys[screen.id] = UUID()
+                    snapshot.previewKeys = keys
+                }
                 snapshot.screens[index] = screen
             } else {
                 snapshot.screens.append(screen)
             }
         }
-        if saved && changedDestination {
-            thumbnails.delete(for: screen.id)
-            previewKeys[screen.id] = UUID()
+        if saved && oldKey != previewCacheKey(for: screen.id) {
+            thumbnails.delete(for: oldKey)
         }
         return saved
     }
 
     @discardableResult
     public func delete(screenID: UUID) -> Bool {
-        guard commit({ $0.screens.removeAll { $0.id == screenID } }) else { return false }
-        thumbnails.delete(for: screenID)
-        previewKeys[screenID] = nil
+        let key = previewCacheKey(for: screenID)
+        guard commit({ snapshot in
+            snapshot.screens.removeAll { $0.id == screenID }
+            snapshot.previewKeys?[screenID] = nil
+        }) else { return false }
+        thumbnails.delete(for: key)
         return true
     }
 
@@ -144,11 +154,16 @@ public final class LibraryStore {
         do {
             let snapshot = try decoder.decode(Snapshot.self, from: data)
             // Duplicate IDs would alias previews or cause one deletion to remove multiple records.
-            guard Set(snapshot.screens.map(\.id)).count == snapshot.screens.count,
+            let ids = Set(snapshot.screens.map(\.id))
+            let keys = snapshot.previewKeys ?? [:]
+            guard ids.count == snapshot.screens.count,
+                  ids.isSuperset(of: keys.keys), ids.isDisjoint(with: keys.values),
+                  Set(keys.values).count == keys.count,
                   Set(snapshot.groups.map(\.id)).count == snapshot.groups.count else {
                 loadFailure = .malformed
                 return
             }
+            previewKeys = snapshot.previewKeys ?? [:]
             screens = snapshot.screens
             groups = snapshot.groups
             loadFailure = nil
@@ -158,7 +173,7 @@ public final class LibraryStore {
             return
         }
         StorageProtection.protectExisting(fileURL)
-        thumbnails.removeOrphans(keeping: Set(screens.map(\.id)))
+        thumbnails.removeOrphans(keeping: Set(screens.map { previewCacheKey(for: $0.id) }))
         thumbnails.protectExistingFiles()
     }
 
@@ -167,7 +182,7 @@ public final class LibraryStore {
     @discardableResult
     private func commit(_ change: (inout Snapshot) -> Void) -> Bool {
         guard loadFailure == nil else { return false }
-        var snapshot = Snapshot(screens: screens, groups: groups)
+        var snapshot = Snapshot(screens: screens, groups: groups, previewKeys: previewKeys.isEmpty ? nil : previewKeys)
         change(&snapshot)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -177,6 +192,7 @@ public final class LibraryStore {
             let directory = fileURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: fileURL, options: StorageProtection.writeOptions)
+            previewKeys = snapshot.previewKeys ?? [:]
             screens = snapshot.screens
             groups = snapshot.groups
             saveFailed = false

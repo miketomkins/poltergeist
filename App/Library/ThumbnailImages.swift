@@ -28,7 +28,7 @@ final class ThumbnailImages {
             let key = library.previewCacheKey(for: id)
             guard images[key] == nil else { continue }
             guard !Task.isCancelled else { return }
-            let image = await Self.read(id, from: store)
+            let image = await Self.read(key, from: store)
             guard !Task.isCancelled else { return }
             if key == library.previewCacheKey(for: id), images[key] == nil, let image {
                 images[key] = image
@@ -42,7 +42,7 @@ final class ThumbnailImages {
     }
 
     func beginCapture(for screenID: UUID) -> ThumbnailStore.Capture {
-        store.beginCapture(for: screenID)
+        store.beginCapture(for: library.previewCacheKey(for: screenID))
     }
 
     func capture(_ frame: CGImage, for capture: ThumbnailStore.Capture) {
@@ -61,6 +61,6 @@ final class ThumbnailImages {
 
     private func publish(_ image: UIImage, for capture: ThumbnailStore.Capture) {
         guard store.isLastWritten(capture) else { return }
-        images[library.previewCacheKey(for: capture.screenID)] = image
+        images[capture.screenID] = image
     }
 }

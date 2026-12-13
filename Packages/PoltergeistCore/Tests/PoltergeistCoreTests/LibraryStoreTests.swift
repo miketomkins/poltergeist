@@ -209,11 +209,34 @@ final class LibraryStoreTests: XCTestCase {
         XCTAssertFalse(try store.thumbnails.save(Data([3]), ifCurrent: capture))
         XCTAssertNil(store.thumbnails.data(for: screen.id))
 
-        try store.thumbnails.save(Data([4]), for: screen.id)
+        try store.thumbnails.save(Data([4]), for: updatedKey)
         screen.port += 1
         XCTAssertTrue(store.upsert(screen))
         XCTAssertNotEqual(store.previewCacheKey(for: screen.id), updatedKey)
-        XCTAssertNil(LibraryStore(fileURL: url).thumbnails.data(for: screen.id))
+        XCTAssertNil(store.thumbnails.data(for: updatedKey))
+    }
+
+    func testInterruptedPreviewCleanupCannotReviveOldDestinationOnRelaunch() throws {
+        let url = makeTempFileURL()
+        let store = LibraryStore(fileURL: url)
+        var screen = SavedScreen(name: "Example", host: "a.local")
+        XCTAssertTrue(store.upsert(screen))
+        let old = store.previewCacheKey(for: screen.id)
+        screen.setHost("b.local")
+        XCTAssertTrue(store.upsert(screen))
+        let current = store.previewCacheKey(for: screen.id)
+        // Recreate disk state after the atomic library write but before removing the old JPEG.
+        try store.thumbnails.save(Data([1]), for: old)
+        let reopened = LibraryStore(fileURL: url)
+        XCTAssertEqual(reopened.previewCacheKey(for: screen.id), current)
+        XCTAssertNil(reopened.thumbnails.data(for: old))
+        XCTAssertNil(reopened.thumbnails.data(for: current))
+        try reopened.thumbnails.save(Data([2]), for: current)
+        reopened.markConnected(screenID: screen.id)
+        let again = LibraryStore(fileURL: url)
+        XCTAssertEqual(again.thumbnails.data(for: again.previewCacheKey(for: screen.id)), Data([2]))
+        XCTAssertTrue(again.delete(screenID: screen.id))
+        XCTAssertNil(again.thumbnails.data(for: current))
     }
 
     func testRetryAfterReadFailureOnlyPrunesAfterValidSnapshot() throws {
