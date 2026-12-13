@@ -4,6 +4,8 @@
 Builds the app for an iPhone Simulator, adds a screen for scripts/qa/fake_rfb.py through the
 real editor, connects, then checks from the fake server's RFB event log that:
 
+  * malformed library recovery restores a legacy entry without overwriting the original;
+  * cancelling the transport notice makes no server contact;
   * a None-only server is refused by default and marked after explicit opt-in (#28);
   * Tab on the modifier ring sends exactly Tab down, Tab up;
   * Command then Tab sends Command down, Tab down, Tab up, Command up;
@@ -165,7 +167,8 @@ def build_and_launch():
                 ["xcodebuild", "-project", str(ROOT / "Poltergeist.xcodeproj"),
                  "-scheme", "Poltergeist", "-destination", f"platform=iOS Simulator,id={UDID}",
                  "-derivedDataPath", str(DERIVED), "-skipPackagePluginValidation",
-                 "CODE_SIGNING_ALLOWED=NO", "build"],
+                 # The real editor reads the simulator Keychain. Sign locally with no team identity.
+                 "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual", "build"],
                 stdout=out, stderr=subprocess.STDOUT)
         if result.returncode != 0:
             raise Fail("xcodebuild failed; see xcodebuild.log")
@@ -285,7 +288,9 @@ def allow_fixture():
     width, height = display_size()
     toggle = "toggle.allow-unauthenticated"
     for _ in range(5):
-        ids, _ = snapshot()
+        ids, labels = snapshot()
+        if "Computer Settings" in labels:
+            raise Fail("editor reported a settings error. Check simulator signing and Keychain access")
         if toggle in ids and 0.2 * height < ids[toggle][1] < height - 35:
             break
         x = str(round(width * 0.4))
