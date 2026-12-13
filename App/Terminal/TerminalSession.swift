@@ -34,6 +34,7 @@ final class TerminalSession {
     var trustRequest: HostKeyTrustRequest?
     var keyChange: HostKeyChange?
     var credentialRequest: CredentialRequest?
+    var loginSaveError: String?
 
     /// The entry as last saved here (trusted key, username), so later steps see updates.
     private(set) var screen: SavedScreen
@@ -48,7 +49,7 @@ final class TerminalSession {
     /// Writes bytes from the shell to the terminal view.
     var output: (([UInt8]) -> Void)?
     /// Saves a changed entry (trusted key, username) to the library.
-    var onUpdate: ((SavedScreen) -> Void)?
+    var onUpdate: ((SavedScreen) -> Bool)?
     /// Called each time the shell starts, so the library records real connections only.
     var onConnected: (() -> Void)?
 
@@ -70,16 +71,21 @@ final class TerminalSession {
         trustRequest = nil
         keyChange = nil
         credentialRequest = nil
-        let username = pendingUsername ?? screen.effectiveSSHUsername
+        let username = pendingPassword == nil ? screen.effectiveSSHUsername : (pendingUsername ?? screen.effectiveSSHUsername)
         if screen.sshHostKey == nil {
             open(username: username, password: "", attempt: attempt)
             return
         }
-        guard let password = pendingPassword ?? storedPassword(), !username.isEmpty else {
-            askForCredentials(error: nil)
-            return
+        do {
+            guard let password = try pendingPassword ?? credentials.password(for: screen.id, kind: screen.sshCredentialKind),
+                  !password.isEmpty, !username.isEmpty else {
+                askForCredentials(error: nil)
+                return
+            }
+            open(username: username, password: password, attempt: attempt)
+        } catch {
+            askForCredentials(error: "Could not read the Keychain. Enter a password to sign in once or cancel and retry.")
         }
-        open(username: username, password: password, attempt: attempt)
     }
 
     func trust() {
@@ -87,7 +93,11 @@ final class TerminalSession {
         trustRequest = nil
         var updated = screen
         updated.sshHostKey = request.key
-        save(updated)
+        guard save(updated) else {
+            end(title: "Trusted Key Not Saved", message: "Check available storage and try connecting again.",
+                reconnectable: true)
+            return
+        }
         connect()
     }
 
@@ -137,6 +147,7 @@ final class TerminalSession {
     }
 
     func shutdown() {
+        clearSignIn()
         attempt += 1
         shutdownTerminal()
         output = nil
@@ -155,13 +166,13 @@ final class TerminalSession {
                 let terminal = try await SSHTerminal.open(
                     target: target, password: password, trustedHostKey: trusted,
                     columns: columns, rows: rows,
-                    onOutput: { bytes in
+                    onOutput: { [weak self] bytes in
                         Task { @MainActor [weak self] in
                             guard let self, self.attempt == attempt else { return }
                             self.output?(bytes)
                         }
                     },
-                    onClose: { error in
+                    onClose: { [weak self] error in
                         Task { @MainActor [weak self] in
                             self?.remoteEnded(error, attempt: attempt)
                         }
@@ -207,6 +218,7 @@ final class TerminalSession {
                 reconnectable: false)
         case .authenticationFailed:
             pendingPassword = nil
+            savePendingPassword = false
             askForCredentials(error: "The username or password was not accepted. If this \(noun) only allows SSH keys, password sign-in won't work yet.")
         case .connectionFailed(let message):
             end(title: "Connection Failed", message: message, reconnectable: true)
@@ -233,34 +245,34 @@ final class TerminalSession {
             errorMessage: error)
     }
 
+    private func clearSignIn() {
+        pendingUsername = nil
+        pendingPassword = nil
+        savePendingPassword = false
+        credentialRequest = nil
+        trustRequest = nil
+    }
+
     private func end(title: String, message: String, reconnectable: Bool) {
+        clearSignIn()
         state = .ended(title: title, message: message, reconnectable: reconnectable)
     }
 
-    private func storedPassword() -> String? {
-        guard let stored = try? credentials.password(for: screen.id, kind: screen.sshCredentialKind),
-              !stored.isEmpty else { return nil }
-        return stored
-    }
-
-    /// Saves a password typed at the prompt. A username typed there becomes the entry's
-    /// terminal username, so the password lands in the matching Keychain item.
     private func rememberLogin(username: String, password: String) {
-        var updated = screen
-        if username != updated.effectiveSSHUsername {
-            if updated.screenEnabled {
-                updated.sshUsername = username
-            } else {
-                updated.username = username
-            }
+        do {
+            try screen.rememberTerminalLogin(username: username, password: password,
+                                             in: credentials, commit: save)
+        } catch CredentialChangeError.rollbackFailed {
+            loginSaveError = "Could not restore all saved passwords. Check both logins before reconnecting."
+        } catch {
+            loginSaveError = "You can keep working. To retry, check available storage and save the login next time you connect."
         }
-        try? credentials.setPassword(password, for: updated.id, kind: updated.sshCredentialKind)
-        if updated != screen { save(updated) }
     }
 
-    private func save(_ updated: SavedScreen) {
+    private func save(_ updated: SavedScreen) -> Bool {
+        guard onUpdate?(updated) == true else { return false }
         screen = updated
-        onUpdate?(updated)
+        return true
     }
 
     private func shutdownTerminal() {

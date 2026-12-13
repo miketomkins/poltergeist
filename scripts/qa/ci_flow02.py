@@ -216,9 +216,47 @@ def add_screen():
     time.sleep(1.0)
 
 
+def check_library_recovery():
+    """Exercise a legacy saved entry and retry on the disposable Simulator only."""
+    run(["xcrun", "simctl", "terminate", UDID, BUNDLE_ID])
+    container = run(["xcrun", "simctl", "get_app_container", UDID, BUNDLE_ID, "data"],
+                    capture_output=True).stdout.strip()
+    library = Path(container) / "Library/Application Support/Poltergeist/library.json"
+    snapshot = json.loads(library.read_text())
+    if len(snapshot["screens"]) != 1 or snapshot["screens"][0]["host"] != "127.0.0.1":
+        raise Fail("expected the isolated loopback fixture")
+    snapshot["screens"][0].pop("allowsUnauthenticated", None)
+    malformed = b'{"screens":['
+    library.write_bytes(malformed)
+    try:
+        run(["xcrun", "simctl", "launch", UDID, BUNDLE_ID], capture_output=True)
+        ids = wait_until(lambda ids, _: "action.try-again" in ids, "library recovery")
+        if "library.new-screen" in ids or library.read_bytes() != malformed:
+            raise Fail("malformed library was writable or replaced")
+        screenshot("library-recovery")
+    finally:
+        library.write_text(json.dumps(snapshot))
+    tap_id("action.try-again")
+    wait_until(lambda ids, _: SCREEN_ID in ids, "the restored legacy screen")
+
+
 def check_default_refusal():
     """A generic network error is insufficient. Require an offer, then no selection."""
-    tap_id(SCREEN_ID)
+    controls = {"transport.cancel", "transport.continue"}
+    for action in ("cancel", "continue"):
+        tap_id(SCREEN_ID)
+        wait_until(lambda ids, _: controls <= ids.keys(), "the Screen Sharing notice")
+        if rfb_events():
+            raise Fail("server contacted before acknowledging the transport notice")
+        if action == "cancel":
+            screenshot("transport-notice")
+            tap_id("transport.cancel")
+            wait_until(lambda ids, _: SCREEN_ID in ids and not controls.intersection(ids),
+                       "the library after cancellation")
+            time.sleep(1.0)
+            if rfb_events():
+                raise Fail("cancelling the transport notice contacted the server")
+    tap_id("transport.continue")
     wait_until(lambda ids, labels: "session.ended.close" in ids
                and any("without a password" in label for label in labels),
                "an explanation of the default refusal of None")
@@ -404,6 +442,7 @@ def main():
         build_and_launch()
         server = start_fake_server()
         add_screen()
+        check_library_recovery()
         check_default_refusal()
         allow_fixture()
         open_while_sheet_closes()

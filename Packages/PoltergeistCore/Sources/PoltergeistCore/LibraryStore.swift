@@ -4,13 +4,18 @@ import Observation
 @MainActor
 @Observable
 public final class LibraryStore {
+    public enum LoadFailure: Equatable {
+        case unavailable
+        case malformed
+    }
+
     public private(set) var screens: [SavedScreen] = []
     public private(set) var groups: [ScreenGroup] = []
+    public private(set) var loadFailure: LoadFailure?
+    public private(set) var saveFailed = false
 
     private let fileURL: URL
     public let thumbnails: ThumbnailStore
-    /// Called with a short description when the library can't be written. It never contains
-    /// library contents (hosts, usernames).
     private let onSaveFailure: (String) -> Void
 
     private struct Snapshot: Codable {
@@ -20,11 +25,10 @@ public final class LibraryStore {
 
     public init(fileURL: URL? = nil, thumbnails: ThumbnailStore? = nil,
                 onSaveFailure: ((String) -> Void)? = nil) {
-        if let fileURL = fileURL {
-            self.fileURL = fileURL
-        } else {
-            self.fileURL = LibraryStore.defaultFileURL()
-        }
+        // A temporary fallback would show a second, empty library during an outage.
+        self.fileURL = fileURL ?? URL.applicationSupportDirectory
+            .appendingPathComponent("Poltergeist", isDirectory: true)
+            .appendingPathComponent("library.json", isDirectory: false)
         self.thumbnails = thumbnails
             ?? ThumbnailStore(directory: self.fileURL.deletingLastPathComponent()
                 .appendingPathComponent("Thumbnails", isDirectory: true))
@@ -32,48 +36,60 @@ public final class LibraryStore {
             StorageProtection.logger.error("Library save failed: \(message, privacy: .public)")
         }
         load()
-        StorageProtection.protectExisting(self.fileURL)
-        self.thumbnails.removeOrphans(keeping: Set(screens.map(\.id)))
-        self.thumbnails.protectExistingFiles()
     }
 
-    public func upsert(_ screen: SavedScreen) {
-        if let index = screens.firstIndex(where: { $0.id == screen.id }) {
-            screens[index] = screen
-        } else {
-            screens.append(screen)
+    public func retryLoad() {
+        guard loadFailure != nil else { return }
+        load()
+    }
+
+    public func dismissSaveFailure() {
+        saveFailed = false
+    }
+
+    @discardableResult
+    public func upsert(_ screen: SavedScreen) -> Bool {
+        commit { snapshot in
+            if let index = snapshot.screens.firstIndex(where: { $0.id == screen.id }) {
+                snapshot.screens[index] = screen
+            } else {
+                snapshot.screens.append(screen)
+            }
         }
-        save()
     }
 
-    public func delete(screenID: UUID) {
-        screens.removeAll { $0.id == screenID }
+    @discardableResult
+    public func delete(screenID: UUID) -> Bool {
+        guard commit({ $0.screens.removeAll { $0.id == screenID } }) else { return false }
         thumbnails.delete(for: screenID)
-        save()
+        return true
     }
 
     public func upsert(_ group: ScreenGroup) {
-        if let index = groups.firstIndex(where: { $0.id == group.id }) {
-            groups[index] = group
-        } else {
-            groups.append(group)
+        commit { snapshot in
+            if let index = snapshot.groups.firstIndex(where: { $0.id == group.id }) {
+                snapshot.groups[index] = group
+            } else {
+                snapshot.groups.append(group)
+            }
         }
-        save()
     }
 
     public func delete(groupID: UUID) {
-        groups.removeAll { $0.id == groupID }
-        for index in screens.indices where screens[index].groupID == groupID {
-            screens[index].groupID = nil
+        commit { snapshot in
+            snapshot.groups.removeAll { $0.id == groupID }
+            for index in snapshot.screens.indices where snapshot.screens[index].groupID == groupID {
+                snapshot.screens[index].groupID = nil
+            }
         }
-        save()
     }
 
     public func markConnected(screenID: UUID, at date: Date = Date()) {
         guard let index = screens.firstIndex(where: { $0.id == screenID }) else { return }
-        screens[index].lastConnectedAt = date
-        screens[index].connectionCount += 1
-        save()
+        commit { snapshot in
+            snapshot.screens[index].lastConnectedAt = date
+            snapshot.screens[index].connectionCount += 1
+        }
     }
 
     /// Remembers the addresses a saved host resolved to on a successful connection. Replaces
@@ -84,8 +100,7 @@ public final class LibraryStore {
         guard !normalized.isEmpty,
               let index = screens.firstIndex(where: { $0.id == screenID }),
               screens[index].knownAddresses != normalized else { return }
-        screens[index].knownAddresses = normalized
-        save()
+        commit { $0.screens[index].knownAddresses = normalized }
     }
 
     public func screens(in groupID: UUID?, sortedBy order: LibrarySortOrder = .custom) -> [SavedScreen] {
@@ -94,31 +109,16 @@ public final class LibraryStore {
 
     // MARK: - Persistence
 
-    private nonisolated static func defaultFileURL() -> URL {
-        let fileManager = FileManager.default
-        let base: URL
-        if let support = try? fileManager.url(for: .applicationSupportDirectory,
-                                              in: .userDomainMask,
-                                              appropriateFor: nil,
-                                              create: true) {
-            base = support
-        } else {
-            base = fileManager.temporaryDirectory
-        }
-        return base
-            .appendingPathComponent("Poltergeist", isDirectory: true)
-            .appendingPathComponent("library.json", isDirectory: false)
-    }
-
     private func load() {
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: fileURL.path) else { return }
-
+        // fileExists also returns false on some access errors. Only a confirmed missing
+        // file on the initial read is a new library. Never reset after a failed read.
         let data: Data
         do {
             data = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile where loadFailure == nil {
+            return
         } catch {
-            moveCorruptFileAside()
+            loadFailure = .unavailable
             return
         }
 
@@ -128,35 +128,40 @@ public final class LibraryStore {
             let snapshot = try decoder.decode(Snapshot.self, from: data)
             screens = snapshot.screens
             groups = snapshot.groups
+            loadFailure = nil
         } catch {
-            screens = []
-            groups = []
-            moveCorruptFileAside()
+            // Leave the original and any backup from earlier versions untouched.
+            loadFailure = .malformed
+            return
         }
+        StorageProtection.protectExisting(fileURL)
+        thumbnails.removeOrphans(keeping: Set(screens.map(\.id)))
+        thumbnails.protectExistingFiles()
     }
 
-    private func moveCorruptFileAside() {
-        let fileManager = FileManager.default
-        let backupURL = fileURL.appendingPathExtension("bak")
-        try? fileManager.removeItem(at: backupURL)
-        try? fileManager.moveItem(at: fileURL, to: backupURL)
-    }
-
-    private func save() {
+    /// Publish only durable changes. Failed writes must not leave a new trusted host in
+    /// memory, or silently commit an earlier failed edit on the next unrelated save.
+    @discardableResult
+    private func commit(_ change: (inout Snapshot) -> Void) -> Bool {
+        guard loadFailure == nil else { return false }
+        var snapshot = Snapshot(screens: screens, groups: groups)
+        change(&snapshot)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let snapshot = Snapshot(screens: screens, groups: groups)
         do {
             let data = try encoder.encode(snapshot)
             let directory = fileURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: directory,
-                                                    withIntermediateDirectories: true,
-                                                    attributes: nil)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: fileURL, options: StorageProtection.writeOptions)
+            screens = snapshot.screens
+            groups = snapshot.groups
+            saveFailed = false
+            return true
         } catch {
-            // The in-memory state stays authoritative; report the failure without contents.
-            onSaveFailure(error.localizedDescription)
+            saveFailed = true
+            onSaveFailure("Could not write the library.")
+            return false
         }
     }
 }

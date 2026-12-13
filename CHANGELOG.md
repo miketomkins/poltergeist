@@ -5,11 +5,17 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Security
+- Explain Screen Sharing limitations before connecting and offer cancellation ([#58](https://github.com/miketomkins/poltergeist/issues/58)).
+- Cover app previews when leaving a session or sign-in sheet ([#64](https://github.com/miketomkins/poltergeist/issues/64)).
+- Keep sign-ins one-time by default and report Keychain failures ([#63](https://github.com/miketomkins/poltergeist/issues/63)).
 - Refuse unauthenticated Screen Sharing by default. An explicit per-computer exception disables clipboard access and shows a warning during unauthenticated sessions ([#28](https://github.com/miketomkins/poltergeist/issues/28), [engine change](https://github.com/miketomkins/royalvnc/pull/2)).
 - Review saved passwords when a destination or account changes. Duplicates start without credentials or trusted host details ([#57](https://github.com/miketomkins/poltergeist/issues/57)).
 - Switching to Observe releases held controls and pauses clipboard sync. Returning to Control skips text copied while observing ([#59](https://github.com/miketomkins/poltergeist/issues/59)).
 
 ### Changed
+- Preserve an unreadable library and its previews while offering recovery ([#61](https://github.com/miketomkins/poltergeist/issues/61)).
+- Encode and save previews in the background after disconnecting ([#73](https://github.com/miketomkins/poltergeist/issues/73)).
+- Check motion measurements against negotiated dimensions, including dual 4K ([#66](https://github.com/miketomkins/poltergeist/issues/66)).
 - Give immediate tap feedback and send mouse-down on recognition. Trackpad mode retains the 280 ms release window for tap-then-drag ([#67](https://github.com/miketomkins/poltergeist/issues/67)).
 - Add opt-in synthetic motion and tap measurements for development ([#66](https://github.com/miketomkins/poltergeist/issues/66), [#68](https://github.com/miketomkins/poltergeist/issues/68)).
 

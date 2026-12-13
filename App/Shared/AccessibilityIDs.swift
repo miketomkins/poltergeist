@@ -32,6 +32,8 @@ enum AXID {
     static func action(_ title: String) -> String { "action.\(slug(title))" }
 
     enum Session {
+        static let transportContinue = "transport.continue"
+        static let transportCancel = "transport.cancel"
         static let connectingCancel = "session.connecting.cancel"
         static let endedClose = "session.ended.close"
         static let endedRetry = "session.ended.retry"

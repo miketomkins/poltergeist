@@ -4,6 +4,7 @@ import PoltergeistCore
 @main
 @MainActor
 struct PoltergeistApp: App {
+    private let previewPrivacy = AppSwitcherPrivacy()
     @State private var store = LibraryStore()
     private let credentials = KeychainCredentialStore()
 
