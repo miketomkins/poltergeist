@@ -12,7 +12,7 @@ struct SessionOptionsMenuContent: View {
     var onAction: () -> Void = {}
 
     var body: some View {
-        if !session.isObserveOnly {
+        if session.canUseClipboard {
             Section("Clipboard") {
                 Button {
                     onAction()

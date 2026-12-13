@@ -4,6 +4,7 @@
 Builds the app for an iPhone Simulator, adds a screen for scripts/qa/fake_rfb.py through the
 real editor, connects, then checks from the fake server's RFB event log that:
 
+  * a None-only server is refused by default and marked after explicit opt-in (#28);
   * Tab on the modifier ring sends exactly Tab down, Tab up;
   * Command then Tab sends Command down, Tab down, Tab up, Command up;
   * taps on the ring never reach the Mac as pointer events;
@@ -215,6 +216,52 @@ def add_screen():
     time.sleep(1.0)
 
 
+def check_default_refusal():
+    """A generic network error is insufficient. Require an offer, then no selection."""
+    tap_id(SCREEN_ID)
+    wait_until(lambda ids, labels: "session.ended.close" in ids
+               and any("without a password" in label for label in labels),
+               "an explanation of the default refusal of None")
+    screenshot("refused-none")
+    deadline = time.monotonic() + 3
+    events = [e["event"] for e in rfb_events()]
+    while events == ["offered-none"] and time.monotonic() < deadline:
+        time.sleep(0.1)
+        events = [e["event"] for e in rfb_events()]
+    if events != ["offered-none", "closed"]:
+        raise Fail(f"expected the None offer to be refused before selection, got {events}")
+    # Preserve the refusal evidence separately from the live session closure checks.
+    RFB_LOG.replace(RESULTS / "rfb-refusal.jsonl")
+    tap_id("session.ended.close")
+    time.sleep(1.0)
+    wait_until(lambda ids, _: SCREEN_ID in ids, "the library after refusal")
+
+
+def allow_fixture():
+    """Opt in only on the disposable loopback screen, using the real editor."""
+    axe("tap", "--id", SCREEN_ID, "--hold", "1.2")
+    axe("tap", "--label", "Edit", "--wait-timeout", "10")
+    wait_until(lambda ids, _: "sheet.confirm" in ids, "Edit Computer")
+    # Edit opens with no keyboard. Scroll to Behavior using the same coordinate
+    # space as drive(), including on compact phones where a single swipe can fall short.
+    width, height = display_size()
+    toggle = "toggle.allow-unauthenticated"
+    for _ in range(5):
+        ids, _ = snapshot()
+        if toggle in ids and 0.2 * height < ids[toggle][1] < height - 35:
+            break
+        x = str(round(width * 0.4))
+        axe("swipe", "--start-x", x, "--start-y", str(round(height * 0.78)),
+            "--end-x", x, "--end-y", str(round(height * 0.32)), "--duration", "0.5")
+    else:
+        raise Fail("could not reveal the fixture opt-in switch")
+    tap_id(toggle)
+    screenshot("fixture-opt-in")
+    tap_id("sheet.confirm")
+    wait_until(lambda ids, _: "sheet.confirm" not in ids and SCREEN_ID in ids, "edited screen")
+    time.sleep(1.0)
+
+
 def open_while_sheet_closes():
     """Regression check for #40: opens the screen while the editor sheet is still closing.
 
@@ -286,11 +333,21 @@ def burst(centre, points):
     _last_touch = time.monotonic()
 
 
+def display_size():
+    width, height = 402.0, 874.0
+    raw = json.loads((RESULTS / "ui-last.json").read_text())
+    top = raw[0] if isinstance(raw, list) and raw else raw
+    frame = top.get("frame") if isinstance(top, dict) else None
+    if frame:
+        width, height = float(frame["width"]), float(frame["height"])
+    return width, height
+
+
 def drive():
     global _last_touch
     connect_start = time.monotonic()
-    wait_until(lambda ids, _: "ring.move" in ids and "ring.modifiers" in ids,
-               "the session ring (ring.move)", timeout=45)
+    wait_until(lambda ids, _: {"ring.move", "ring.modifiers", "session.unauthenticated"} <= ids.keys(),
+               "the session ring and unauthenticated badge", timeout=45)
     _last_touch = time.monotonic()  # the ring wakes itself when it appears
     log(f"connected in {time.monotonic() - connect_start:.1f}s")
     screenshot("connected")
@@ -312,12 +369,7 @@ def drive():
         raise Fail(f"ring taps leaked to the Mac as pointer events: {ring_pointers}")
 
     # Canvas regression check (#17): a single finger tap away from the ring is a left click.
-    width, height = 402.0, 874.0
-    raw = json.loads((RESULTS / "ui-last.json").read_text())
-    top = raw[0] if isinstance(raw, list) and raw else raw
-    frame = top.get("frame") if isinstance(top, dict) else None
-    if frame:
-        width, height = float(frame["width"]), float(frame["height"])
+    width, height = display_size()
     tap_xy((width * 0.3, height * 0.45))
     time.sleep(1.0)
     screenshot("canvas-tap")
@@ -325,6 +377,10 @@ def drive():
 
 def check_log():
     events = rfb_events()
+    if [e["type"] for e in events if e["event"] == "security-choice"] != [1]:
+        raise Fail("expected exactly one explicit None selection after opt-in")
+    if any(e["event"] == "cuttext" for e in events):
+        raise Fail("clipboard text reached the unauthenticated fixture")
     keys = [(e["down"], e["keysym"]) for e in events if e["event"] == "key"]
     pointers = [e for e in events if e["event"] == "pointer"]
     expected_keys = [(True, "0xff09"), (False, "0xff09"),
@@ -348,6 +404,8 @@ def main():
         build_and_launch()
         server = start_fake_server()
         add_screen()
+        check_default_refusal()
+        allow_fixture()
         open_while_sheet_closes()
         drive()
         check_log()

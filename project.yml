@@ -21,7 +21,7 @@ packages:
     revision: 222bb3b8dfeeb64ebc37873f5564e5fd241fcbb5
   RoyalVNCKit:
     url: https://github.com/miketomkins/royalvnc.git
-    revision: ba219d7ed1f7ae99d450cd2abd69c602a2885acc
+    revision: 2e2e59f6b14e30457ac6c3b186af9ce326ed59c6
 
 settings:
   base:
@@ -92,7 +92,7 @@ targets:
         # The only place the app version is set. Bump it in every PR that changes
         # the app (patch for fixes, minor for features). The upload script sets
         # CURRENT_PROJECT_VERSION to a UTC timestamp for each TestFlight build.
-        MARKETING_VERSION: "0.9.1"
+        MARKETING_VERSION: "0.9.2"
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: 6JD5Q2TT55

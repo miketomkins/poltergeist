@@ -22,7 +22,7 @@ For flows that connect, start the fake VNC server in the background. It has no a
 python3 scripts/qa/fake_rfb.py 5901 /tmp/rfb-events.jsonl &
 ```
 
-Flow 05 runs it with a third argument, `vnc-auth`, so the server asks for a password and logs `auth-response` when one arrives.
+For the unauthenticated fixture, follow flow 02 to verify refusal before explicitly opting in on the disposable loopback entry. Use only synthetic test data. Flows 05 and 06 run it with a third argument, `vnc-auth`, so the server asks for a password and logs `auth-response` when one arrives.
 
 Stop it when the run ends.
 
@@ -57,6 +57,7 @@ python3 scripts/qa/test_fake_rfb.py
 
 The `qa-flow` CI job runs the core of flow 02 on every push and pull request with [`scripts/qa/ci_flow02.py`](../../scripts/qa/ci_flow02.py). It erases and boots an iPhone Simulator, builds and installs the app, starts `fake_rfb.py`, adds `127.0.0.1:5901` through the editor, connects, and checks from the event log:
 
+- The default connection logs only `offered-none` then `closed` in `rfb-refusal.jsonl`. After explicit opt-in in Edit Computer, the session displays the unauthenticated badge.
 - Tab on the modifier ring sends Tab down, Tab up.
 - Command, then Tab, sends Command down, Tab down, Tab up, Command up.
 - Ring taps send no pointer events.
@@ -91,8 +92,9 @@ PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
 | Sheets | `sheet.close`, `sheet.confirm` |
 | Text fields | `field.name`, `field.host`, `field.screen-port`, `field.ssh-port`, `field.username`, `field.password`, `field.ssh-username` |
 | Pickers | `picker.operating-system`, `picker.group`, `picker.control-mode` |
-| Toggles | `toggle.screen`, `toggle.terminal`, `toggle.observe-only`, `toggle.clipboard-sync`, `toggle.save-password` |
+| Toggles | `toggle.screen`, `toggle.terminal`, `toggle.observe-only`, `toggle.clipboard-sync`, `toggle.allow-unauthenticated`, `toggle.save-password` |
 | Action rows | `action.remove-saved-password`, `action.forget-trusted-key` |
+| Unauthenticated session | `session.unauthenticated` |
 | Connecting overlay | `session.connecting.cancel` |
 | Failed session | `session.ended.close`, `session.ended.retry` |
 | Floating ring | `ring.move`, `ring.keyboard`, `ring.modifiers`, `ring.shortcuts`, `ring.options`, `ring.modifiers.close`, `ring.modifier.<shift/control/option/command>`, `ring.key.<tab/returnkey/delete/space>` |
@@ -110,3 +112,5 @@ A slug is the name in lowercase, with each run of non-alphanumeric characters re
 5. [05-address-change.md](05-address-change.md): the saved password is held back behind an alert when the host's address changed
 6. [06-clipboard-sync.md](06-clipboard-sync.md): clipboard sync off sends nothing on its own; on, it never sends what was already on the clipboard
 7. [07-terminal.md](07-terminal.md): terminal-only computer, host key trust before any password, key bar bytes, changed key, wrong password, background (needs `scripts/qa/fake_ssh.py`)
+
+8. [08-trust-and-input.md](08-trust-and-input.md) covers saved login changes, Observe transitions, gesture sequences and transport release checks.

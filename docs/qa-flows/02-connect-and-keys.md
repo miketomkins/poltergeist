@@ -4,6 +4,8 @@
 
 Needs `scripts/qa/fake_rfb.py 5901 <log>` running and a saved screen at `127.0.0.1:5901` (from flow 01, or add one).
 
+**Authentication check (#28).** Use only this disposable loopback fixture. Leave `toggle.allow-unauthenticated` off. Connect and verify the error explains that authentication is required. Check that the log shows `offered-none` then `closed`, without `security-choice`, `connected` or input events. Close the error. Long-press the card, choose Edit and turn on `toggle.allow-unauthenticated` under Behavior. Save.
+
 **Ring timing (read first).** The ring goes idle 4 s after the last touch. Its items shrink to 22 pt, and the **first tap on an idle ring only wakes it**: the item's action doesn't run. `axe describe-ui` and `axe tap --id` each take 1–3 s, so a step can easily cross the idle threshold. For any keystroke sequence:
 1. Read the item frames once while the ring is awake (items are 44 pt).
 2. Then send the wake tap and the item taps as back-to-back coordinate taps (`axe tap -x -y`), about 0.3 s apart, with no `describe-ui` in between.
@@ -12,7 +14,7 @@ A tap that lands after the ring has shrunk hits the canvas and shows up in the l
 
 The main ring holds `ring.keyboard`, `ring.modifiers`, `ring.shortcuts` and `ring.options`. Tapping `ring.modifiers` opens the modifier ring, which holds `ring.modifier.*`, the edit keys `ring.key.tab/returnkey/delete/space`, and `ring.modifiers.close` at the centre.
 
-1. Tap the screen's card. **Check:** the session shows the fake desktop (a gradient with a light window and a dark window), and `ring.move` exists.
+1. Tap the screen's card. **Check:** the session shows the fake desktop (a gradient with a light window and a dark window), and both `ring.move` and `session.unauthenticated` exist. Verify the badge persists after the ring goes idle and clipboard actions are unavailable.
 2. Open the modifier ring. Tap `ring.key.tab`.
    **Check:** the log gains a key down `0xff09`, then a key up, and **no** pointer events.
 3. Tap `ring.modifier.command`, then `ring.key.tab`, in one burst.

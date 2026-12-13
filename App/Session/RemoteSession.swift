@@ -70,17 +70,31 @@ final class RemoteSession {
     /// can switch to observing and back; one opened observe-only cannot take control, because
     /// the engine was started without input.
     var isObserveOnly: Bool {
+        willSet {
+            if newValue && !isObserveOnly {
+                connection?.setClipboardRedirectionPaused(true)
+                onControlEnding?()
+            }
+        }
         didSet {
             if screen.observeOnly && !isObserveOnly {
                 isObserveOnly = true
                 return
             }
             if isObserveOnly {
+                remoteClipboardText = nil
                 modifiers = ModifierState()
                 isKeyboardVisible = false
+            } else if !screen.observeOnly {
+                connection?.setClipboardRedirectionPaused(false)
             }
         }
     }
+
+    @ObservationIgnored var onBeforeNonPointerInput: (@MainActor () -> Void)?
+    @ObservationIgnored var onControlEnding: (@MainActor () -> Void)?
+    private(set) var isUnauthenticated = false
+    var canUseClipboard: Bool { canSendInput && !screen.allowsUnauthenticated && !isUnauthenticated }
 
     var canTakeControl: Bool { !screen.observeOnly }
 
@@ -161,6 +175,7 @@ final class RemoteSession {
     /// Closes the connection. When `message` is given the session ends in `.failed(message)`
     /// so the user sees why (for example after a long time in the background).
     func disconnect(message: String? = nil) {
+        if state == .connected { onControlEnding?() }
         answerPendingCredential(with: nil)
         credentialRequest = nil
         clearAddressChange()
@@ -183,6 +198,7 @@ final class RemoteSession {
 
     /// Disconnects and stops observing the pasteboard. Call when the session view goes away.
     func shutdown() {
+        PerformanceProbe.stop()
         disconnect()
         if let pasteboardObserver {
             NotificationCenter.default.removeObserver(pasteboardObserver)
@@ -334,6 +350,7 @@ final class RemoteSession {
 
     /// Taps a key with the active toolbar modifiers held, then consumes one-shot modifiers.
     func keyTap(_ keysym: UInt32) {
+        onBeforeNonPointerInput?()
         guard canSendInput, let connection else { return }
         let mods = modifiers.active
         pressModifiers(mods)
@@ -348,6 +365,7 @@ final class RemoteSession {
     /// Sends a macOS shortcut with exactly its own modifiers. Latched toolbar modifiers are
     /// left alone.
     func sendShortcut(_ shortcut: SystemShortcut) {
+        onBeforeNonPointerInput?()
         guard canSendInput, let connection else { return }
         pressModifiers(shortcut.modifiers)
         connection.keyDown(VNCKeyCode(shortcut.keysym))
@@ -370,6 +388,7 @@ final class RemoteSession {
     /// Types text. A single character goes through `keyTap` so latched toolbar modifiers
     /// apply (for example Command then "c"). Longer text is typed as is.
     func typeText(_ text: String) {
+        onBeforeNonPointerInput?()
         guard canSendInput, let connection else { return }
         if text.count == 1, let character = text.first {
             if let keysym = X11Keysym.keysym(for: character) {
@@ -389,7 +408,8 @@ final class RemoteSession {
     /// Puts text on the remote clipboard once, whether or not clipboard sync is on. The text
     /// goes straight to the engine; the local pasteboard is neither read nor written here.
     func sendClipboard(_ text: String) {
-        guard canSendInput, !text.isEmpty, let connection else { return }
+        onBeforeNonPointerInput?()
+        guard canUseClipboard, !text.isEmpty, let connection else { return }
         connection.sendClipboardText(text)
     }
 
@@ -440,7 +460,8 @@ final class RemoteSession {
             // connecting, and writes text from the server into it.
             isClipboardRedirectionEnabled: screen.redirectsClipboard,
             colorDepth: .depth24Bit,
-            frameEncodings: .default
+            frameEncodings: .default,
+            allowsUnauthenticated: screen.allowsUnauthenticated
         )
 
         let newConnection = VNCConnection(settings: settings)
@@ -448,6 +469,7 @@ final class RemoteSession {
         newConnection.delegate = delegate
         connection = newConnection
         engineDelegate = delegate
+        if isObserveOnly { newConnection.setClipboardRedirectionPaused(true) }
         newConnection.connect()
     }
 
@@ -468,12 +490,14 @@ final class RemoteSession {
             }
         case .connected:
             guard !userRequestedDisconnect else { return }
+            isUnauthenticated = connection?.isUnauthenticated ?? false
+            PerformanceProbe.start()
             wasConnectedThisAttempt = true
             credentialRequest = nil
             clearAddressChange()
             state = .connected
             persistPasswordChoice()
-            reportVerifiedAddresses()
+            if !isUnauthenticated { reportVerifiedAddresses() }
         case .disconnecting:
             break
         case .disconnected:
@@ -601,6 +625,8 @@ final class RemoteSession {
     }
 
     private func handleEngineDisconnect(error: Error?) {
+        PerformanceProbe.stop()
+        remoteClipboardText = nil
         let wasConnected = wasConnectedThisAttempt
         connection?.delegate = nil
         connection = nil
@@ -663,7 +689,7 @@ final class RemoteSession {
         // made inside this app, which while a session is open means text the engine received
         // from the server. (The engine separately polls the pasteboard for changes made
         // anywhere, including other apps, and sends those to the server.)
-        guard state == .connected else { return }
+        guard canUseClipboard else { return }
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return }
         remoteClipboardText = text
         remoteClipboardEventCount += 1
@@ -718,6 +744,11 @@ final class RemoteSession {
                 : "The connection was closed before it was ready."
         }
         let chain = Self.errorChain(error)
+        for cause in chain {
+            if let vnc = cause as? VNCError, case .authentication(.unauthenticatedConnectionRefused) = vnc {
+                return "This computer allows connections without a password. Enable authentication on the computer before reconnecting."
+            }
+        }
         return ConnectionFailureMessage.text(
             for: Self.failureKind(chain),
             host: screen.host,
@@ -914,6 +945,7 @@ private final class EngineDelegate: NSObject, VNCConnectionDelegate {
                     didUpdateFramebuffer framebuffer: VNCFramebuffer,
                     x: UInt16, y: UInt16,
                     width: UInt16, height: UInt16) {
+        PerformanceProbe.incoming()
         let rect = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
         lock.lock()
         dirtyRect = dirtyRect.union(rect)

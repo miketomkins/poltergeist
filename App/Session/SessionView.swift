@@ -140,8 +140,19 @@ struct SessionView: View {
                 })
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if session.isUnauthenticated {
+                Label("Unauthenticated", systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote.bold())
+                    .foregroundStyle(.black)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity)
+                    .background(.yellow)
+                    .accessibilityIdentifier("session.unauthenticated")
+            }
+        }
         .overlay(alignment: .top) {
-            if clipboardToastVisible {
+            if clipboardToastVisible && session.canUseClipboard {
                 Label("Copied from \(screen.name)", systemImage: "doc.on.clipboard")
                     .font(.footnote.weight(.medium))
                     .padding(.horizontal, 14)
@@ -321,6 +332,7 @@ struct SessionView: View {
         guard let session else { return }
         switch phase {
         case .background:
+            session.onBeforeNonPointerInput?()
             switch session.state {
             case .connecting, .authenticating, .connected:
                 backgroundGrace.begin {
@@ -332,7 +344,7 @@ struct SessionView: View {
         case .active:
             backgroundGrace.cancel()
         case .inactive:
-            break
+            session.onBeforeNonPointerInput?()
         @unknown default:
             break
         }

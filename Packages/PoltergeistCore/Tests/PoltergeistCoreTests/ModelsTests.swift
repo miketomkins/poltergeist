@@ -2,6 +2,22 @@ import XCTest
 @testable import PoltergeistCore
 
 final class ModelsTests: XCTestCase {
+    func testLegacyExceptionIsScopedToOneDestination() throws {
+        var screen = SavedScreen(name: "Test", host: "example.test", clipboardSync: true)
+        XCTAssertFalse(screen.allowsUnauthenticated)
+        screen.allowsUnauthenticated = true
+        XCTAssertFalse(screen.redirectsClipboard)
+        let encoded = try JSONEncoder().encode(screen)
+        var saved = try JSONDecoder().decode(SavedScreen.self, from: encoded)
+        XCTAssertTrue(saved.allowsUnauthenticated)
+        saved.setHost("other.test")
+        XCTAssertFalse(saved.allowsUnauthenticated)
+        var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        legacy.removeValue(forKey: "allowsUnauthenticated")
+        let migrated = try JSONDecoder().decode(SavedScreen.self, from: JSONSerialization.data(withJSONObject: legacy))
+        XCTAssertFalse(migrated.allowsUnauthenticated)
+    }
+
     func testSavedScreenDefaults() {
         let screen = SavedScreen(name: "Mac mini", host: "mini.local")
         XCTAssertEqual(screen.port, 5900)

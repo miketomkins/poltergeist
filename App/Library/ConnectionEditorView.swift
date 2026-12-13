@@ -27,6 +27,8 @@ struct ConnectionEditorView: View {
     @State private var sshPortText: String
     @State private var sshUsername: String
     @State private var forgetHostKey = false
+    @State private var allowsUnauthenticated: Bool
+    @State private var reviewPasswords = false
 
     @State private var didLoadPassword = false
     @State private var loadedPassword = ""
@@ -39,6 +41,7 @@ struct ConnectionEditorView: View {
         self.credentials = credentials
         self.draft = draft
         self.isNew = isNew
+        _allowsUnauthenticated = State(initialValue: draft.allowsUnauthenticated)
         _name = State(initialValue: draft.name)
         _host = State(initialValue: draft.host)
         _portText = State(initialValue: String(draft.port))
@@ -74,7 +77,7 @@ struct ConnectionEditorView: View {
 
     /// The trusted key is shown only while it would survive a save: editing the host clears it.
     private var trustedKey: OpenSSHPublicKey? {
-        guard sshEnabled, !forgetHostKey, let key = draft.sshHostKey else { return nil }
+        guard sshEnabled, form.sshPort == draft.sshPort, !forgetHostKey, let key = draft.sshHostKey else { return nil }
         let unchangedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
             .caseInsensitiveCompare(draft.host.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
         return unchangedHost ? OpenSSHPublicKey(key) : nil
@@ -177,7 +180,10 @@ struct ConnectionEditorView: View {
                     IconToggleRow(title: "Observe Only", systemImage: "eye", isOn: $observeOnly)
                     RowDivider()
                     IconToggleRow(title: "Clipboard Sync", systemImage: "doc.on.clipboard", isOn: $clipboardSync)
-                        .disabled(observeOnly)
+                        .disabled(observeOnly || allowsUnauthenticated)
+                    RowDivider()
+                    IconToggleRow(title: "Allow Unauthenticated", systemImage: "exclamationmark.shield",
+                                  isOn: $allowsUnauthenticated)
                 } footer: {
                     Text(behaviorFooter)
                 }
@@ -185,6 +191,27 @@ struct ConnectionEditorView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .onAppear { loadPasswordIfNeeded() }
+        .onChange(of: host) { old, new in
+            if old.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(new.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
+                allowsUnauthenticated = false
+            }
+        }
+        .onChange(of: portText) { _, _ in allowsUnauthenticated = false }
+        .onChange(of: screenEnabled) { _, enabled in
+            if !enabled { allowsUnauthenticated = false }
+        }
+        .onChange(of: allowsUnauthenticated) { _, enabled in
+            if enabled { clipboardSync = false }
+        }
+        .confirmationDialog("Use saved passwords for the changed login?",
+                            isPresented: $reviewPasswords, titleVisibility: .visible) {
+            Button("Forget Saved Passwords", role: .destructive) { save(choice: .forget) }
+            Button("Keep Applicable Passwords") { save(choice: .keep) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Only keep passwords if you trust this destination and its accounts. Switching between shared and separate logins clears the separate Terminal password. Your edits to the main password still apply.")
+        }
         .alert(
             "Could Not Save",
             isPresented: Binding(
@@ -243,6 +270,9 @@ struct ConnectionEditorView: View {
     }
 
     private var behaviorFooter: String {
+        if allowsUnauthenticated {
+            return "This computer may allow connections without authentication. Use only on a trusted network. Clipboard sync is disabled."
+        }
         let observe = "Observe only watches the screen without sending any input."
         if observeOnly {
             return observe + " Nothing is copied while observing."
@@ -289,22 +319,9 @@ struct ConnectionEditorView: View {
         }
     }
 
-    private func save() {
+    private func save(choice: ComputerLoginEdit.Choice? = nil) {
         let form = self.form
         guard form.canSave else { return }
-
-        do {
-            if !password.isEmpty {
-                if password != loadedPassword {
-                    try credentials.setPassword(password, for: draft.id)
-                }
-            } else if removeStoredPassword {
-                try credentials.setPassword(nil, for: draft.id)
-            }
-        } catch {
-            errorMessage = "The password could not be saved to the Keychain. \(error.localizedDescription)"
-            return
-        }
 
         var screen = draft
         screen.name = trimmedName
@@ -317,11 +334,28 @@ struct ConnectionEditorView: View {
         screen.groupID = groupID
         screen.controlMode = controlMode
         screen.observeOnly = observeOnly
-        screen.clipboardSync = clipboardSync
+        screen.allowsUnauthenticated = screenEnabled && allowsUnauthenticated
+        screen.clipboardSync = clipboardSync && !screen.allowsUnauthenticated
         screen.screenEnabled = screenEnabled
         screen.sshEnabled = sshEnabled
         screen.sshUsername = sshUsername.trimmingCharacters(in: .whitespacesAndNewlines)
-        if forgetHostKey { screen.sshHostKey = nil }
+        if forgetHostKey || screen.sshPort != draft.sshPort { screen.sshHostKey = nil }
+        if screen.port != draft.port { screen.knownAddresses = [] }
+
+        let edit = ComputerLoginEdit(original: isNew ? screen : draft, updated: screen)
+        do {
+            if !isNew, choice == nil, try edit.needsReview(in: credentials) {
+                reviewPasswords = true
+                return
+            }
+            let replacement = !password.isEmpty && (password != loadedPassword || removeStoredPassword)
+                ? password : nil
+            try edit.apply(choice ?? .keep, replacement: replacement,
+                           removePrimary: removeStoredPassword, in: credentials)
+        } catch {
+            errorMessage = "Could not update passwords in the Keychain. Check saved passwords before trying again."
+            return
+        }
         store.upsert(screen)
         dismiss()
     }

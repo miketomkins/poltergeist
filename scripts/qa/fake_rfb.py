@@ -78,8 +78,12 @@ def handle(conn):
         recv_exact(conn, 16)             # DES response; any password is accepted
         log({"event": "auth-response"})
     else:
+        log({"event": "offered-none"})
         conn.sendall(bytes([1, 1]))      # one security type: None
-        recv_exact(conn, 1)
+        choice = recv_exact(conn, 1)
+        log({"event": "security-choice", "type": choice[0]})
+        if choice != bytes([1]):
+            raise ConnectionError("unexpected security choice")
     conn.sendall(struct.pack(">I", 0))   # SecurityResult OK
     recv_exact(conn, 1)                  # ClientInit
     name = b"Fake Mac"

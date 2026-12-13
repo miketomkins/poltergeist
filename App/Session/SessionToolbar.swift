@@ -24,7 +24,7 @@ struct SessionToolbar: View {
                     Divider().frame(height: 24)
                     specialKeys
                     keyboardButton
-                    pasteButton
+                    if session.canUseClipboard { pasteButton }
                 }
                 actionsMenu
             }
