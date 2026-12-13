@@ -24,6 +24,16 @@ Copy the relevant checks into the release record. Record build, commit, devices,
 - [ ] Agree on measured performance and stability thresholds before expansion. Record sample size and observation window alongside crash-free sessions, failed connections and input errors. Treat missing evidence as unknown.
 - [ ] Expand in cohorts. Pause on a blocker or a reproducible regression against agreed limits. Re-test the corrective build before expansion.
 
+## SSH readiness for 1.0
+
+- [ ] Verify password and private-key login against macOS and Linux SSH servers on physical iPhone and iPad devices. Cover terminal-only computers and computers with both services enabled.
+- [ ] Import a passphrase-protected key. Verify device-local Keychain storage, failed replacement, deletion and upgrade without exposing secrets or changing Screen credentials.
+- [ ] Verify the server before user authentication. Reject changed host keys and stop on cancellation without silently switching authentication methods.
+- [ ] Interrupt and reconnect a session. Identify a fresh shell and confirm no commands are replayed.
+- [ ] Record independent security review of SSH trust and credential handling and resolve blockers. Keep sensitive findings private.
+
+SFTP, persistent shells, SSH tunnels and advanced authentication are not prerequisites unless the security review identifies a release blocker.
+
 ## Decision record
 
 Record the decision (ship, hold or restrict the cohort), evidence links, exceptions with owners, next review date and recovery plan. Keep confidential findings in private reports.
