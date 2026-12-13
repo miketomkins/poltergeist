@@ -87,16 +87,25 @@ class FakeRFBTests(unittest.TestCase):
         line = self.proc.stdout.readline().strip()
         self.assertIn("listening on 127.0.0.1", line)
 
-    def events(self):
+    def events(self, until="chaos"):
         deadline = time.monotonic() + 2
         events = []
         while time.monotonic() < deadline:
             if self.log.exists():
                 events = [json.loads(line) for line in self.log.read_text().splitlines()]
-                if any(event.get("event") == "chaos" for event in events):
+                if any(event.get("event") == until for event in events):
                     return events
             time.sleep(0.01)
         return events
+
+    def test_refusal_is_distinct_from_an_accepted_connection(self):
+        self.start()
+        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+            with sock.makefile("rb") as stream:
+                sock.sendall(stream.read(12))
+                self.assertEqual(stream.read(2), bytes([1, 1]))
+        self.assertEqual([event["event"] for event in self.events("closed")],
+                         ["offered-none", "closed"])
 
     def test_default_sends_one_clean_frame(self):
         self.start()
@@ -105,6 +114,8 @@ class FakeRFBTests(unittest.TestCase):
         pixels = client.read_exact(client.read_frame_prefix())
         self.assertEqual(len(pixels), 1440 * 900 * 4)
         self.assertEqual(client.name, b"Fake Mac")
+        choices = [e["type"] for e in self.events("connected") if e["event"] == "security-choice"]
+        self.assertEqual(choices, [1])
         client.sock.close()
 
     def test_drop_after_frame_logs_then_closes(self):

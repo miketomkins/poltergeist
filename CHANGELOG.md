@@ -4,6 +4,15 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Security
+- Refuse unauthenticated Screen Sharing by default. An explicit per-computer exception disables clipboard access and shows a warning during unauthenticated sessions ([#28](https://github.com/miketomkins/poltergeist/issues/28), [engine change](https://github.com/miketomkins/royalvnc/pull/2)).
+- Review saved passwords when a destination or account changes. Duplicates start without credentials or trusted host details ([#57](https://github.com/miketomkins/poltergeist/issues/57)).
+- Switching to Observe releases held controls and pauses clipboard sync. Returning to Control skips text copied while observing ([#59](https://github.com/miketomkins/poltergeist/issues/59)).
+
+### Changed
+- Give immediate tap feedback and send mouse-down on recognition. Trackpad mode retains the 280 ms release window for tap-then-drag ([#67](https://github.com/miketomkins/poltergeist/issues/67)).
+- Add opt-in synthetic motion and tap measurements for development ([#66](https://github.com/miketomkins/poltergeist/issues/66), [#68](https://github.com/miketomkins/poltergeist/issues/68)).
+
 ## [0.9.1] - 2026-12-07
 
 TestFlight build 0.9.1, build 202612080416.

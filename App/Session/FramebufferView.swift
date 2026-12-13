@@ -1,6 +1,29 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 import PoltergeistCore
+
+/// Timestamp direct contact before UIKit arbitrates this recognizer's result.
+/// A recognizer sees the end even when UIKit cancels delivery to the UIView.
+private final class CanvasTapRecognizer: UITapGestureRecognizer {
+    private var sampling = false
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if touches.count == 1, touches.first?.type == .direct, event.allTouches?.count == 1 {
+            sampling = true
+            PerformanceProbe.fingerUp()
+        }
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func reset() {
+        if sampling && (state == .cancelled || state == .failed) {
+            PerformanceProbe.cancelTap()
+        }
+        sampling = false
+        super.reset()
+    }
+}
 
 /// SwiftUI wrapper around `FramebufferCanvasView`.
 struct FramebufferView: UIViewRepresentable {
@@ -11,7 +34,7 @@ struct FramebufferView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: FramebufferCanvasView, context: Context) {
-        uiView.apply(controlMode: session.controlMode,
+        uiView.apply(controlMode: session.controlMode, observeOnly: session.isObserveOnly,
                      keyboardVisible: session.isKeyboardVisible,
                      framebufferSize: session.framebufferSize,
                      scalingRequest: session.scalingRequest)
@@ -35,6 +58,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private var viewport: ViewportTransform?
     private var trackpadCursor: TrackpadCursor?
     private var controlMode: ControlMode
+    private var observeOnly: Bool
     private var softKeyboardVisible = false
     private var lastScalingRequestID = 0
     private var isTornDown = false
@@ -42,11 +66,10 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private var pointerInteraction: UIPointerInteraction?
 
     // Gesture recognizers
-    private let touchTap = UITapGestureRecognizer()
-    private let touchDoubleTap = UITapGestureRecognizer()
+    private let touchTap = CanvasTapRecognizer()
     private let touchLongPress = UILongPressGestureRecognizer()
     private let touchDrag = UIPanGestureRecognizer()
-    private let trackpadTap = UITapGestureRecognizer()
+    private let trackpadTap = CanvasTapRecognizer()
     private let trackpadMove = UIPanGestureRecognizer()
     private let twoFingerTap = UITapGestureRecognizer()
     private let twoFingerPan = UIPanGestureRecognizer()
@@ -63,23 +86,24 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private var scrollSuppressed = false
     private var scrollAccumulator = CGPoint.zero
     private var scrollAnchor = CGPoint.zero
-    private var isTrackpadDragging = false
+    private var isTouchDragging = false
     private var isIndirectDragging = false
-    private var pendingClickPoint: CGPoint?
-    private var pendingClickTask: Task<Void, Never>?
-    private var dragCandidate = false
+    private var taps = TrackpadTapSequence()
+    private var releaseTask: Task<Void, Never>?
+    private let feedback = CAShapeLayer()
 
     // Hardware keyboard state: keys currently held, and keys already sent as a full tap.
     private var pressedKeys: [UIKeyboardHIDUsage: UInt32] = [:]
     private var tappedKeys: Set<UIKeyboardHIDUsage> = []
 
     private static let scrollStep: CGFloat = 12
-    private static let pendingClickDelay: UInt64 = 280_000_000
+    private static let dragWindow: UInt64 = 280_000_000
     private static let cursorEdgeInset: CGFloat = 24
 
     init(session: RemoteSession) {
         self.session = session
         self.controlMode = session.controlMode
+        self.observeOnly = session.isObserveOnly
         super.init(frame: .zero)
 
         backgroundColor = .black
@@ -111,6 +135,13 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         indicatorLayer.isHidden = true
         layer.addSublayer(indicatorLayer)
 
+        feedback.path = UIBezierPath(ovalIn: CGRect(x: -12, y: -12, width: 24, height: 24)).cgPath
+        feedback.strokeColor = UIColor.white.cgColor
+        feedback.lineWidth = 2
+        feedback.fillColor = UIColor.black.withAlphaComponent(0.25).cgColor
+        feedback.opacity = 0
+        layer.addSublayer(feedback)
+
         configureGestures()
         configureInputAssistant()
 
@@ -118,6 +149,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         addInteraction(pointerInteraction)
         self.pointerInteraction = pointerInteraction
 
+        session.onControlEnding = { [weak self] in self?.endInput() }
+        session.onBeforeNonPointerInput = { [weak self] in self?.finishTapUnlessDragging() }
         session.onFramebufferUpdate = { [weak self] _ in
             self?.refreshImage()
         }
@@ -139,15 +172,23 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     // MARK: - SwiftUI bridge
 
-    func apply(controlMode: ControlMode, keyboardVisible: Bool, framebufferSize: CGSize,
+    func apply(controlMode: ControlMode, observeOnly: Bool, keyboardVisible: Bool, framebufferSize: CGSize,
                scalingRequest: ScalingRequest) {
         guard !isTornDown else { return }
 
         syncFramebufferSize(framebufferSize)
 
-        if controlMode != self.controlMode {
+        if controlMode != self.controlMode || observeOnly != self.observeOnly {
+            endInput()
             self.controlMode = controlMode
-            cancelPendingClick()
+            self.observeOnly = observeOnly
+            if observeOnly {
+                softKeyboardVisible = false
+                if isFirstResponder { resignFirstResponder() }
+            } else if window != nil && !isFirstResponder {
+                becomeFirstResponder()
+            }
+            pointerInteraction?.invalidate()
             if controlMode == .trackpad, var cursor = trackpadCursor {
                 cursor.position = session.cursorPosition
                 trackpadCursor = cursor
@@ -179,15 +220,27 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         }
     }
 
-    func tearDown() {
-        guard !isTornDown else { return }
+    private func endInput() {
         releaseAllKeys()
-        cancelPendingClick()
-        if isTrackpadDragging || isIndirectDragging {
+        finishTap()
+        if isTouchDragging || isIndirectDragging {
             session.pointerUp(.left, at: session.cursorPosition)
         }
-        isTrackpadDragging = false
+        isTouchDragging = false
         isIndirectDragging = false
+        feedback.removeAllAnimations()
+        // Cancel in-flight gestures even if both modes reuse a recognizer.
+        for recognizer in canvasRecognizers { recognizer.isEnabled = false }
+        pinchActive = false
+        scrollSuppressed = false
+        scrollAccumulator = .zero
+    }
+
+    func tearDown() {
+        guard !isTornDown else { return }
+        endInput()
+        session.onControlEnding = nil
+        session.onBeforeNonPointerInput = nil
         isTornDown = true
         session.onFramebufferUpdate = nil
         session.onCursorUpdate = nil
@@ -237,10 +290,12 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     private func refreshImage() {
+        PerformanceProbe.beginDraw()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         contentLayer.contents = session.image
         CATransaction.commit()
+        PerformanceProbe.endDraw()
     }
 
     private func layoutLayers() {
@@ -305,11 +360,6 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         touchTap.numberOfTapsRequired = 1
         touchTap.numberOfTouchesRequired = 1
 
-        touchDoubleTap.addTarget(self, action: #selector(handleTouchDoubleTap(_:)))
-        touchDoubleTap.numberOfTapsRequired = 2
-        touchDoubleTap.numberOfTouchesRequired = 1
-        touchTap.require(toFail: touchDoubleTap)
-
         touchLongPress.addTarget(self, action: #selector(handleTouchLongPress(_:)))
         touchLongPress.minimumPressDuration = 0.5
 
@@ -354,23 +404,25 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         pointerScroll.allowedScrollTypesMask = .all
         pointerScroll.allowedTouchTypes = []
 
-        let all: [UIGestureRecognizer] = [
-            touchTap, touchDoubleTap, touchLongPress, touchDrag,
+        for recognizer in canvasRecognizers {
+            recognizer.delegate = self
+            addGestureRecognizer(recognizer)
+        }
+    }
+
+    private var canvasRecognizers: [UIGestureRecognizer] {
+        [
+            touchTap, touchLongPress, touchDrag,
             trackpadTap, trackpadMove,
             twoFingerTap, twoFingerPan, threeFingerPan, pinch,
             hover, secondaryClick, pointerScroll
         ]
-        for recognizer in all {
-            recognizer.delegate = self
-            addGestureRecognizer(recognizer)
-        }
     }
 
     private func applyModeToRecognizers() {
         let observeOnly = session.isObserveOnly
         let touch = controlMode == .touch
         touchTap.isEnabled = touch && !observeOnly
-        touchDoubleTap.isEnabled = touch && !observeOnly
         touchLongPress.isEnabled = touch && !observeOnly
         // In observe only mode a one finger drag pans the zoomed view instead.
         touchDrag.isEnabled = touch || observeOnly
@@ -467,18 +519,32 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     // MARK: - Touch Mode
 
+    // Send each recognized tap once. The remote desktop applies its own
+    // double-click interval, just as it does for an attached mouse.
     @objc private func handleTouchTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended, let point = framebufferPoint(recognizer.location(in: self)) else { return }
         setCursorAbsolute(point)
+        if !lastTouchWasIndirect { acknowledgeTap(at: point) }
         session.click(at: point)
+        if !lastTouchWasIndirect {
+            PerformanceProbe.enqueue()
+            PerformanceProbe.released()
+        }
         layoutCursor()
     }
 
-    @objc private func handleTouchDoubleTap(_ recognizer: UITapGestureRecognizer) {
-        guard recognizer.state == .ended, let point = framebufferPoint(recognizer.location(in: self)) else { return }
-        setCursorAbsolute(point)
-        session.doubleClick(at: point)
-        layoutCursor()
+    private func acknowledgeTap(at point: CGPoint) {
+        guard let viewport else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        feedback.position = viewport.viewPoint(forFramebufferPoint: point)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 1
+        fade.toValue = 0
+        fade.duration = 0.16
+        feedback.add(fade, forKey: "tap")
+        CATransaction.commit()
+        PerformanceProbe.acknowledge()
     }
 
     @objc private func handleTouchLongPress(_ recognizer: UILongPressGestureRecognizer) {
@@ -501,6 +567,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             let translation = recognizer.translation(in: self)
             let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
             guard let startPoint = framebufferPoint(start), let current = framebufferPoint(location) else { return }
+            isTouchDragging = true
             setCursorAbsolute(startPoint)
             session.pointerDown(.left, at: startPoint)
             session.pointerMove(to: current)
@@ -510,6 +577,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             setCursorAbsolute(current)
             session.pointerMove(to: current)
         case .ended, .cancelled, .failed:
+            guard isTouchDragging else { return }
+            isTouchDragging = false
             let current = framebufferPoint(location) ?? session.cursorPosition
             setCursorAbsolute(current)
             session.pointerUp(.left, at: current)
@@ -524,6 +593,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     @objc private func handleTrackpadTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended else { return }
         if lastTouchWasIndirect {
+            finishTapUnlessDragging()
             // A real mouse or trackpad click lands where the pointer is.
             guard let point = framebufferPoint(recognizer.location(in: self)) else { return }
             setCursorAbsolute(point)
@@ -532,12 +602,28 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             return
         }
         let position = trackpadCursor?.position ?? session.cursorPosition
-        if pendingClickPoint != nil {
-            // Second tap of a double tap.
-            cancelPendingClick()
-            session.doubleClick(at: position)
-        } else {
-            schedulePendingClick(at: position)
+        releaseTask?.cancel()
+        releaseTask = nil
+        switch taps.tapped() {
+        case .press:
+            acknowledgeTap(at: position)
+            session.pointerDown(.left, at: position)
+            PerformanceProbe.enqueue()
+            // Keep the same down through a tap-then-drag. Only the up waits.
+            releaseTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: Self.dragWindow)
+                guard !Task.isCancelled, let self, self.taps.timeout() else { return }
+                self.session.pointerUp(.left, at: self.session.cursorPosition)
+                PerformanceProbe.released()
+            }
+        case .releaseThenClick:
+            acknowledgeTap(at: position)
+            session.pointerUp(.left, at: position)
+            session.click(at: position)
+            PerformanceProbe.enqueue()
+            PerformanceProbe.released()
+        case .ignore:
+            PerformanceProbe.cancelTap()
         }
         layoutCursor()
     }
@@ -548,18 +634,15 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             if lastTouchWasIndirect {
                 let location = recognizer.location(in: self)
                 guard let point = framebufferPoint(location) else { return }
+                finishTap()
                 isIndirectDragging = true
                 setCursorAbsolute(point)
                 session.pointerDown(.left, at: point)
                 layoutCursor()
                 return
             }
-            if dragCandidate, pendingClickPoint != nil {
-                // Double tap and drag: the first tap becomes the start of a drag.
-                cancelPendingClick()
-                isTrackpadDragging = true
-                session.pointerDown(.left, at: trackpadCursor?.position ?? session.cursorPosition)
-            }
+            taps.panBegan()
+            finishTapUnlessDragging()
             let translation = recognizer.translation(in: self)
             recognizer.setTranslation(.zero, in: self)
             moveTrackpadCursor(byViewDelta: translation)
@@ -575,43 +658,28 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             recognizer.setTranslation(.zero, in: self)
             moveTrackpadCursor(byViewDelta: translation)
         case .ended, .cancelled, .failed:
-            if isIndirectDragging || isTrackpadDragging {
+            finishTap()
+            if isIndirectDragging {
                 session.pointerUp(.left, at: trackpadCursor?.position ?? session.cursorPosition)
             }
             isIndirectDragging = false
-            isTrackpadDragging = false
             layoutCursor()
         default:
             break
         }
     }
 
-    private func schedulePendingClick(at point: CGPoint) {
-        cancelPendingClick()
-        pendingClickPoint = point
-        pendingClickTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: Self.pendingClickDelay)
-            guard !Task.isCancelled else { return }
-            self?.flushPendingClick()
-        }
+    private func finishTapUnlessDragging() {
+        if !taps.isDragging { finishTap() }
     }
 
-    private func flushPendingClick() {
-        let point = pendingClickPoint
-        pendingClickTask?.cancel()
-        pendingClickTask = nil
-        pendingClickPoint = nil
-        dragCandidate = false
-        if let point {
-            session.click(at: point)
+    private func finishTap() {
+        releaseTask?.cancel()
+        releaseTask = nil
+        if taps.finish() {
+            session.pointerUp(.left, at: session.cursorPosition)
+            PerformanceProbe.released()
         }
-    }
-
-    private func cancelPendingClick() {
-        pendingClickTask?.cancel()
-        pendingClickTask = nil
-        pendingClickPoint = nil
-        dragCandidate = false
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -620,38 +688,36 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             becomeFirstResponder()
         }
         let touchCount = event?.allTouches?.count ?? touches.count
-        if controlMode == .trackpad, pendingClickPoint != nil, touchCount == 1 {
-            // A finger came down soon after a tap: hold the click until we know whether this
-            // is a second tap (double click) or the start of a drag.
-            pendingClickTask?.cancel()
-            pendingClickTask = nil
-            dragCandidate = true
+        if controlMode == .trackpad, touchCount == 1, touches.first?.type == .direct {
+            taps.secondContactBegan()
+        } else {
+            finishTapUnlessDragging()
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
-        resolveDragCandidateLater()
+        finishUnclaimedContact()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
-        resolveDragCandidateLater()
+        finishUnclaimedContact()
     }
 
-    private func resolveDragCandidateLater() {
-        guard dragCandidate else { return }
-        // Let the tap and pan recognizers act first; if neither claimed the held click, send it.
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 100_000_000)
-            guard let self, self.dragCandidate, self.pendingClickPoint != nil, !self.isTrackpadDragging else { return }
-            self.flushPendingClick()
+    private func finishUnclaimedContact() {
+        guard taps.awaitingGesture else { return }
+        // UIKit may deliver cancellation before the pan or tap action.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.taps.awaitingGesture else { return }
+            self.finishTap()
         }
     }
 
     // MARK: - Shared gestures
 
     @objc private func handleTwoFingerTap(_ recognizer: UITapGestureRecognizer) {
+        finishTapUnlessDragging()
         guard recognizer.state == .ended else { return }
         let point: CGPoint
         if controlMode == .trackpad {
@@ -666,6 +732,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     @objc private func handleTwoFingerPan(_ recognizer: UIPanGestureRecognizer) {
+        finishTapUnlessDragging()
         switch recognizer.state {
         case .began:
             scrollAccumulator = .zero
@@ -702,6 +769,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     @objc private func handleThreeFingerPan(_ recognizer: UIPanGestureRecognizer) {
+        finishTapUnlessDragging()
         guard recognizer.state == .began || recognizer.state == .changed else { return }
         let translation = recognizer.translation(in: self)
         recognizer.setTranslation(.zero, in: self)
@@ -709,6 +777,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     @objc private func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
+        finishTapUnlessDragging()
         switch recognizer.state {
         case .began:
             pinchActive = true
@@ -731,6 +800,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
+        finishTapUnlessDragging()
         switch recognizer.state {
         case .began, .changed:
             guard let point = framebufferPoint(recognizer.location(in: self)) else { return }
@@ -743,6 +813,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     @objc private func handleSecondaryClick(_ recognizer: UITapGestureRecognizer) {
+        finishTapUnlessDragging()
         guard recognizer.state == .ended, let point = framebufferPoint(recognizer.location(in: self)) else { return }
         setCursorAbsolute(point)
         session.rightClick(at: point)
@@ -750,6 +821,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     @objc private func handlePointerScroll(_ recognizer: UIPanGestureRecognizer) {
+        finishTapUnlessDragging()
         switch recognizer.state {
         case .began:
             scrollAccumulator = .zero
@@ -888,6 +960,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     private func handleKeyDown(_ key: UIKey) -> Bool {
         guard !session.isObserveOnly, !isTornDown, let keysym = Self.keysym(for: key) else { return false }
+        finishTapUnlessDragging()
         let usage = key.keyCode
         if pressedKeys[usage] != nil {
             return true

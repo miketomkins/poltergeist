@@ -44,6 +44,8 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
     /// default: nothing from the local clipboard is sent unless the user sends it explicitly.
     /// Added in 0.8; older library files have no value and decode as off.
     public var clipboardSync: Bool
+    /// Legacy servers only. Never inherit this exception on a new destination.
+    public var allowsUnauthenticated = false
     /// Whether the entry opens a screen session (VNC). Off for terminal-only computers such
     /// as a headless Linux box. Added in 0.9; older library files decode as on.
     public var screenEnabled: Bool
@@ -60,7 +62,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
 
     /// Whether the engine should redirect the clipboard: only when sync is on and the screen
     /// is opened for control (an observe-only session sends nothing).
-    public var redirectsClipboard: Bool { clipboardSync && !observeOnly }
+    public var redirectsClipboard: Bool { clipboardSync && !observeOnly && !allowsUnauthenticated }
 
     /// Tapping the entry opens the terminal instead of the screen (terminal-only computers).
     public var opensTerminalOnTap: Bool { !screenEnabled && sshEnabled }
@@ -86,6 +88,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         let current = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.caseInsensitiveCompare(current) != .orderedSame {
             knownAddresses = []
+            allowsUnauthenticated = false
             sshHostKey = nil
         }
         host = trimmed
@@ -120,7 +123,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, os, username, groupID, controlMode, observeOnly
-        case lastConnectedAt, sortIndex, connectionCount, knownAddresses, clipboardSync
+        case lastConnectedAt, sortIndex, connectionCount, knownAddresses, clipboardSync, allowsUnauthenticated
         case screenEnabled, sshEnabled, sshPort, sshUsername, sshHostKey
     }
 
@@ -139,6 +142,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         sortIndex = try container.decode(Int.self, forKey: .sortIndex)
         connectionCount = try container.decodeIfPresent(Int.self, forKey: .connectionCount) ?? 0
         knownAddresses = try container.decodeIfPresent([String].self, forKey: .knownAddresses) ?? []
+        allowsUnauthenticated = try container.decodeIfPresent(Bool.self, forKey: .allowsUnauthenticated) ?? false
         clipboardSync = try container.decodeIfPresent(Bool.self, forKey: .clipboardSync) ?? false
         screenEnabled = try container.decodeIfPresent(Bool.self, forKey: .screenEnabled) ?? true
         sshEnabled = try container.decodeIfPresent(Bool.self, forKey: .sshEnabled) ?? false

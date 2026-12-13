@@ -414,7 +414,7 @@ struct LibraryView: View {
             Label("Edit", systemImage: "pencil")
         }
         Button { duplicate(screen) } label: {
-            Label("Duplicate", systemImage: "plus.square.on.square")
+            Label("Duplicate Without Passwords", systemImage: "plus.square.on.square")
         }
         moveMenu(for: screen)
         Button(role: .destructive) { pendingDelete = screen } label: {
@@ -538,7 +538,7 @@ struct LibraryView: View {
             .tint(.orange)
             Menu {
                 Button { duplicate(screen) } label: {
-                    Label("Duplicate", systemImage: "plus.square.on.square")
+                    Label("Duplicate Without Passwords", systemImage: "plus.square.on.square")
                 }
                 moveMenu(for: screen)
             } label: {
@@ -658,14 +658,8 @@ struct LibraryView: View {
     }
 
     private func duplicate(_ screen: SavedScreen) {
-        var copy = screen
-        copy.id = UUID()
-        copy.name = screen.name + " Copy"
-        copy.lastConnectedAt = nil
-        copy.connectionCount = 0
-        copy.sortIndex = nextScreenSortIndex()
-        credentials.copyPasswords(from: screen.id, to: copy.id)
-        store.upsert(copy)
+        let copy = screen.duplicateSettings(sortIndex: nextScreenSortIndex())
+        editor = EditorTarget(draft: copy, isNew: true)
     }
 
     private func move(_ screen: SavedScreen, to groupID: UUID?) {
