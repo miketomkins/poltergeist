@@ -1,0 +1,38 @@
+name: Research proposal
+description: Plan an experiment to inform a product or engineering decision.
+labels: ["research", "builder-hold"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** Use Send Beta Feedback in TestFlight for security concerns. If unavailable, request a private contact without describing the vulnerability.
+        Use synthetic examples. Omit credentials, hostnames, addresses, clipboard contents, raw logs and private screenshots.
+        Research ends with a recommendation. Track any implementation separately.
+  - type: textarea
+    id: question
+    attributes:
+      label: What decision will this inform?
+      description: Describe the user impact, the uncertainty and any related public issues.
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: How will you compare the options?
+      description: Include a baseline, conditions to hold fixed, test cases and scope limits.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: What evidence would change the decision?
+      description: Define success, trade-offs and when to stop. For timing experiments, include sample counts, median, p95 and input errors.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Expected deliverable
+      placeholder: A sanitized comparison table, limitations and a recommendation linked to the parent issue.
+    validations:
+      required: true

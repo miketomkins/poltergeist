@@ -1,0 +1,36 @@
+name: Bug report
+description: Report an unexpected result or a regression in Poltergeist.
+labels: ["bug", "builder-hold"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** Use Send Beta Feedback in TestFlight for security concerns. If unavailable, request a private contact without describing the vulnerability.
+        Use synthetic examples. Omit credentials, hostnames, addresses, clipboard contents, raw logs and private screenshots.
+  - type: input
+    id: build
+    attributes:
+      label: App version, device and OS version
+      placeholder: "0.9.1 (TestFlight), iPhone 16 Pro, iOS 27.3"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Start from a known screen. Mention Screen Sharing or Terminal, input method, remote OS and network type if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead?
+      description: Include how often this happens and the last working version if known.
+    validations:
+      required: true

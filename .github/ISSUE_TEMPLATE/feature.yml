@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest an improvement to a task on iPhone or iPad.
+labels: ["feature", "builder-hold"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue will be public.** Use Send Beta Feedback in TestFlight for security concerns. If unavailable, request a private contact without describing the vulnerability.
+        Use synthetic examples. Omit credentials, hostnames, addresses, clipboard contents, raw logs and private screenshots.
+  - type: textarea
+    id: task
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task, where you get stuck and any workaround you use today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What should change?
+      description: Describe the experience you want, including which device or input method matters.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: How would you tell it works?
+      description: Give a concrete example or a short checklist. Mention existing behavior that should still work.
+    validations:
+      required: true
+  - type: textarea
+    id: related
+    attributes:
+      label: Related work
+      description: Link relevant public issues, roadmap items or alternatives.
