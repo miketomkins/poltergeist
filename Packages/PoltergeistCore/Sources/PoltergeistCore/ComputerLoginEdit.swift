@@ -55,15 +55,46 @@ public struct ComputerLoginEdit {
     /// Never revive a separate SSH item when switching to a shared login or back again.
     /// A replacement typed into the editor applies only to the primary account.
     public func apply(_ choice: Choice, replacement: String?, removePrimary: Bool,
-                      in store: CredentialStore) throws {
-        if changesIdentity && (choice == .forget || original.sshCredentialKind != .ssh
-            || updated.sshCredentialKind != .ssh || !original.sshEnabled || !updated.sshEnabled) {
-            try store.setPassword(nil, for: original.id, kind: .ssh)
+                      removeSeparateSSH: Bool = false,
+                      in store: CredentialStore, commit: () -> Bool = { true }) throws {
+        var changes: [(CredentialKind, String?)] = []
+        let retireSeparateLogin = changesIdentity && (original.sshCredentialKind != .ssh
+            || updated.sshCredentialKind != .ssh || !original.sshEnabled || !updated.sshEnabled)
+        if removeSeparateSSH || choice == .forget || retireSeparateLogin {
+            changes.append((.ssh, nil))
         }
         if let replacement {
-            try store.setPassword(replacement, for: original.id)
+            changes.append((.screen, replacement))
         } else if removePrimary || choice == .forget {
-            try store.setPassword(nil, for: original.id)
+            changes.append((.screen, nil))
         }
+        try store.applyChanges(changes, for: original.id, commit: commit)
+    }
+}
+
+public extension SavedScreen {
+    /// A Screen sign-in cannot silently change the shared Terminal account.
+    /// A different username can still connect once, then be saved in the editor.
+    func matchesScreenLogin(_ login: String, requiresUsername: Bool) -> Bool {
+        guard requiresUsername else { return true }
+        let trimmed = login.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && trimmed == username
+    }
+
+    /// A username supplied at Terminal sign-in must stay paired with its password.
+    /// Retire a separate password on return to a shared account.
+    func rememberTerminalLogin(username login: String, password: String,
+                               in store: CredentialStore, commit: (SavedScreen) -> Bool) throws {
+        var updated = self
+        if login != effectiveSSHUsername {
+            if screenEnabled { updated.sshUsername = login }
+            else { updated.username = login }
+        }
+        var changes: [(CredentialKind, String?)] = []
+        if sshCredentialKind == .ssh && updated.sshCredentialKind == .screen {
+            changes.append((.ssh, nil))
+        }
+        changes.append((updated.sshCredentialKind, password))
+        try store.applyChanges(changes, for: id) { updated == self || commit(updated) }
     }
 }

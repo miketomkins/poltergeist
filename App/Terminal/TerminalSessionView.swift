@@ -14,7 +14,7 @@ struct TerminalSessionView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(screen: SavedScreen, credentials: CredentialStore,
-         onUpdate: @escaping (SavedScreen) -> Void,
+         onUpdate: @escaping (SavedScreen) -> Bool,
          onConnected: @escaping () -> Void,
          onClose: @escaping () -> Void) {
         self.credentials = credentials
@@ -50,6 +50,14 @@ struct TerminalSessionView: View {
                 },
                 onCancel: { session.cancelCredentials() }
             )
+        }
+        .alert("Login Not Saved", isPresented: Binding(
+            get: { session.loginSaveError != nil },
+            set: { if !$0 { session.loginSaveError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.loginSaveError ?? "")
         }
         .alert(trustTitle, isPresented: trustPresented, presenting: session.trustRequest) { _ in
             Button("Cancel", role: .cancel) { session.declineTrust() }

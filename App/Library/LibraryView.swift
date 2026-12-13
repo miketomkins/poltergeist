@@ -39,6 +39,7 @@ struct LibraryView: View {
     @State private var sessionScreen: SavedScreen?
     @State private var terminalScreen: SavedScreen?
     @State private var pendingDelete: SavedScreen?
+    @State private var deletionError: String?
     @State private var groupPrompt: GroupPrompt?
     @State private var groupName = ""
     @State private var groupToDelete: ScreenGroup?
@@ -50,7 +51,7 @@ struct LibraryView: View {
     init(store: LibraryStore, credentials: CredentialStore) {
         self.store = store
         self.credentials = credentials
-        _thumbnailImages = State(initialValue: ThumbnailImages(store: store.thumbnails))
+        _thumbnailImages = State(initialValue: ThumbnailImages(library: store))
     }
 
     private var layout: LibraryLayout {
@@ -122,29 +123,42 @@ struct LibraryView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if showsEmptyState {
+                if let failure = store.loadFailure {
+                    recoveryView(failure)
+                } else if showsEmptyState {
                     emptyState
                 } else {
                     libraryContent
                 }
             }
             .navigationTitle("Poltergeist")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    groupsMenu
-                        .accessibilityIdentifier(AXID.Library.groupsMenu)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    displayMenu
-                        .accessibilityIdentifier(AXID.Library.displayMenu)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        newScreen()
-                    } label: {
-                        Label("New Screen", systemImage: "plus")
+            .safeAreaInset(edge: .top) {
+                if let message = deletionError {
+                    failureBanner(message) { deletionError = nil }
+                } else if store.saveFailed {
+                    failureBanner("Changes weren’t saved. Check available storage and try the change again.") {
+                        store.dismissSaveFailure()
                     }
-                    .accessibilityIdentifier(AXID.Library.newScreen)
+                }
+            }
+            .toolbar {
+                if store.loadFailure == nil {
+                    ToolbarItem(placement: .topBarLeading) {
+                        groupsMenu
+                            .accessibilityIdentifier(AXID.Library.groupsMenu)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        displayMenu
+                            .accessibilityIdentifier(AXID.Library.displayMenu)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            newScreen()
+                        } label: {
+                            Label("New Screen", systemImage: "plus")
+                        }
+                        .accessibilityIdentifier(AXID.Library.newScreen)
+                    }
                 }
             }
             .confirmationDialog(
@@ -165,9 +179,10 @@ struct LibraryView: View {
                     screen: screen,
                     credentials: credentials,
                     onUpdate: { updated in
-                        if isInLibrary(updated) {
-                            store.upsert(updated)
-                        }
+                        guard isInLibrary(updated) else { return false }
+                        let saved = store.upsert(updated)
+                        if !saved { store.dismissSaveFailure() } // Terminal reports the failure.
+                        return saved
                     },
                     onConnected: {
                         if isInLibrary(screen) {
@@ -215,7 +230,8 @@ struct LibraryView: View {
             SessionView(
                 screen: screen,
                 credentials: credentials,
-                thumbnails: isInLibrary(screen) ? store.thumbnails : nil,
+                canSavePassword: isInLibrary(screen),
+                thumbnails: isInLibrary(screen) ? thumbnailImages : nil,
                 onConnected: {
                     if isInLibrary(screen) {
                         store.markConnected(screenID: screen.id)
@@ -228,20 +244,51 @@ struct LibraryView: View {
                 },
                 onClose: {
                     sessionScreen = nil
-                    thumbnailImages.reload(screen.id)
                 }
             )
         }
-        .onAppear {
-            browser.start()
-            thumbnailImages.preload(store.screens.map(\.id))
+        .onAppear { prepareLibrary() }
+        .task(id: store.screens.map { store.previewCacheKey(for: $0.id) }) {
+            await thumbnailImages.preload(store.screens.map(\.id))
         }
         .onDisappear { browser.stop() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && sessionScreen == nil && terminalScreen == nil {
-                browser.start()
+                if store.loadFailure == .unavailable { store.retryLoad() }
+                prepareLibrary()
             }
         }
+    }
+
+    private func prepareLibrary() {
+        guard store.loadFailure == nil else { return }
+        browser.start()
+    }
+
+    private func recoveryView(_ failure: LibraryStore.LoadFailure) -> some View {
+        EmptyStateView(
+            systemImage: "externaldrive.badge.exclamationmark",
+            title: failure == .malformed ? "Can’t Read Library" : "Library Unavailable",
+            message: failure == .malformed
+                ? "Your library file is unchanged. Check for an app update or restore a backup before retrying."
+                : "Unlock your device and try again. Your library and previews are unchanged.",
+            actionTitle: "Try Again",
+            action: {
+                store.retryLoad()
+                prepareLibrary()
+            }
+        )
+    }
+
+    private func failureBanner(_ message: String, dismiss: @escaping () -> Void) -> some View {
+        HStack {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .font(.callout)
+            Spacer()
+            Button("Dismiss", action: dismiss)
+        }
+        .padding()
+        .background(.regularMaterial)
     }
 
     // MARK: Empty state
@@ -669,8 +716,19 @@ struct LibraryView: View {
     }
 
     private func delete(_ screen: SavedScreen) {
-        store.delete(screenID: screen.id)
-        _ = try? credentials.removeAllPasswords(for: screen.id)
+        deletionError = nil
+        do {
+            try credentials.removeAllPasswords(for: screen.id, commit: {
+                store.delete(screenID: screen.id)
+            })
+        } catch CredentialChangeError.commitFailed {
+            // The store already shows the write error.
+        } catch CredentialChangeError.rollbackFailed {
+            store.dismissSaveFailure()
+            deletionError = "Couldn’t delete the computer. Check both saved passwords before trying again."
+        } catch {
+            deletionError = "Couldn’t remove saved passwords. Unlock your device and try deleting again."
+        }
     }
 
     private func beginNewGroup() {

@@ -67,17 +67,17 @@ final class StorageProtectionTests: XCTestCase {
         // A plain file where the library's directory should be makes every save fail.
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let blocker = directory.appendingPathComponent("blocked")
-        try Data("x".utf8).write(to: blocker)
         let fileURL = blocker.appendingPathComponent("library.json")
 
         var failures: [String] = []
         let store = LibraryStore(fileURL: fileURL,
                                  thumbnails: ThumbnailStore(directory: directory.appendingPathComponent("Thumbs")),
                                  onSaveFailure: { failures.append($0) })
-        store.upsert(SavedScreen(name: "Mac", host: "mac.local", username: "mike"))
+        try Data("x".utf8).write(to: blocker)
+        XCTAssertFalse(store.upsert(SavedScreen(name: "Mac", host: "mac.local", username: "mike")))
 
         XCTAssertEqual(failures.count, 1)
-        XCTAssertEqual(store.screens.count, 1, "in-memory state stays authoritative")
+        XCTAssertTrue(store.screens.isEmpty, "unwritten changes must not be published")
         // The report describes the failure without echoing library contents.
         XCTAssertFalse(failures[0].contains("mac.local"))
         XCTAssertFalse(failures[0].contains("mike"))

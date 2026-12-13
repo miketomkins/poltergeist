@@ -7,21 +7,24 @@ import PoltergeistCore
 struct SessionView: View {
     private let screen: SavedScreen
     private let credentials: CredentialStore
+    private let canSavePassword: Bool
     /// Where to keep this Mac's last frame; `nil` for screens that are not saved.
-    private let thumbnails: ThumbnailStore?
+    private let thumbnails: ThumbnailImages?
     private let onClose: () -> Void
     /// Called each time the session reaches `.connected`, so the library records real connections only.
     private let onConnected: () -> Void
     /// Called with the host's addresses after a successful connection (saved screens only).
     private let onAddressesVerified: ([String]) -> Void
 
+    @MainActor private static var transportNotice = ScreenTransportNotice()
+    @State private var needsNotice: Bool
     @State private var session: RemoteSession?
     @State private var backgroundGrace = BackgroundGrace()
     @State private var savedIdleTimerDisabled: Bool?
     @State private var clipboardToastVisible = false
     @State private var clipboardToastTask: Task<Void, Never>?
     @State private var connectingThumbnail: UIImage?
-    @State private var didCaptureThumbnail = false
+    @State private var thumbnailCapture: ThumbnailStore.Capture?
     /// Teardown scheduled by a disappear; cancelled if the view appears again (#40).
     @State private var pendingTeardown: Task<Void, Never>?
     /// Set by `close()`, which tears down at once, so the following disappear has nothing to do.
@@ -33,20 +36,19 @@ struct SessionView: View {
     /// pair during a sheet dismissal is a few milliseconds apart.
     private static let teardownDelayNanoseconds: UInt64 = 1_000_000_000
 
-    init(screen: SavedScreen, credentials: CredentialStore, thumbnails: ThumbnailStore?,
+    init(screen: SavedScreen, credentials: CredentialStore, canSavePassword: Bool, thumbnails: ThumbnailImages?,
          onConnected: @escaping () -> Void = {},
          onAddressesVerified: @escaping ([String]) -> Void = { _ in },
          onClose: @escaping () -> Void) {
         self.screen = screen
-        self.credentials = credentials
+        self.credentials = canSavePassword ? credentials : InMemoryCredentialStore()
+        self.canSavePassword = canSavePassword
+        _needsNotice = State(initialValue: Self.transportNotice.requiresNotice(for: screen, saved: canSavePassword))
         self.thumbnails = thumbnails
         self.onConnected = onConnected
         self.onAddressesVerified = onAddressesVerified
         self.onClose = onClose
-        // Read synchronously so the blurred last frame is there on the first frame.
-        _connectingThumbnail = State(initialValue: thumbnails.flatMap {
-            ThumbnailImages.load(for: screen.id, from: $0)
-        })
+        _connectingThumbnail = State(initialValue: thumbnails?.image(for: screen.id))
     }
 
     var body: some View {
@@ -54,6 +56,8 @@ struct SessionView: View {
             Color.black.ignoresSafeArea()
             if let session {
                 content(for: session)
+            } else if needsNotice {
+                transportWarning
             }
         }
         .preferredColorScheme(.dark)
@@ -64,6 +68,8 @@ struct SessionView: View {
                 request: request,
                 screenName: screen.name,
                 host: screen.host,
+                canSavePassword: canSavePassword,
+                savedScreen: screen,
                 onSubmit: { username, password, save in
                     session?.submitCredentials(username: username, password: password, savePassword: save)
                 },
@@ -71,6 +77,14 @@ struct SessionView: View {
                     session?.cancelCredentials()
                 }
             )
+        }
+        .alert("Password Not Saved", isPresented: Binding(
+            get: { session?.passwordSaveFailed == true },
+            set: { session?.passwordSaveFailed = $0 }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The Keychain could not save your password. You can keep working. To retry, edit this computer in the library.")
         }
         .alert(
             addressChangeTitle,
@@ -101,6 +115,34 @@ struct SessionView: View {
         .onChange(of: session?.remoteClipboardEventCount ?? 0) { _, _ in
             showClipboardToast()
         }
+    }
+
+    private var transportWarning: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                Image(systemName: "lock.open").font(.largeTitle).foregroundStyle(.yellow)
+                    .accessibilityHidden(true)
+                Text("Use a trusted network").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text(verbatim: screen.host).font(.headline)
+                Text("Screen Sharing · Port \(String(screen.port))")
+                Text("Poltergeist can’t verify this computer’s identity or encrypt the screen session. Use a trusted private network or VPN. If you’re unsure, cancel.")
+                Button("Continue") {
+                    guard !isClosed, needsNotice else { return }
+                    needsNotice = false
+                    Self.transportNotice.acknowledge(screen, saved: canSavePassword)
+                    start()
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier(AXID.Session.transportContinue)
+                Button("Cancel", role: .cancel, action: close)
+                    .accessibilityIdentifier(AXID.Session.transportCancel)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 440)
+            .padding(24)
+            .frame(maxWidth: .infinity)
+        }
+        .defaultScrollAnchor(.center)
     }
 
     // MARK: - States
@@ -240,6 +282,7 @@ struct SessionView: View {
     private func appeared() {
         pendingTeardown?.cancel()
         pendingTeardown = nil
+        guard !isClosed, !needsNotice else { return }
         start()
     }
 
@@ -261,6 +304,7 @@ struct SessionView: View {
 
     private func start() {
         if session == nil {
+            thumbnailCapture = thumbnails?.beginCapture(for: screen.id)
             let newSession = RemoteSession(screen: screen, credentials: credentials)
             let report = onAddressesVerified
             newSession.onAddressesVerified = { addresses in report(addresses) }
@@ -273,9 +317,7 @@ struct SessionView: View {
         pendingTeardown?.cancel()
         pendingTeardown = nil
         let teardown = makeTeardown()
-        if thumbnails != nil, session?.image != nil {
-            didCaptureThumbnail = true
-        }
+        thumbnailCapture = nil
         savedIdleTimerDisabled = nil
         teardown()
     }
@@ -294,14 +336,14 @@ struct SessionView: View {
         let session = self.session
         let grace = backgroundGrace
         let toastTask = clipboardToastTask
-        let thumbnails = didCaptureThumbnail ? nil : self.thumbnails
-        let screenID = screen.id
+        let thumbnails = self.thumbnails
+        let capture = thumbnailCapture
         let savedIdleTimer = savedIdleTimerDisabled
         return {
             grace.cancel()
             toastTask?.cancel()
-            if let thumbnails, let frame = session?.image {
-                ThumbnailImages.capture(frame, for: screenID, into: thumbnails)
+            if let thumbnails, let capture, let frame = session?.image {
+                thumbnails.capture(frame, for: capture)
             }
             session?.shutdown()
             if let savedIdleTimer {

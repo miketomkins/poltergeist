@@ -93,8 +93,10 @@ PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
 | Text fields | `field.name`, `field.host`, `field.screen-port`, `field.ssh-port`, `field.username`, `field.password`, `field.ssh-username` |
 | Pickers | `picker.operating-system`, `picker.group`, `picker.control-mode` |
 | Toggles | `toggle.screen`, `toggle.terminal`, `toggle.observe-only`, `toggle.clipboard-sync`, `toggle.allow-unauthenticated`, `toggle.save-password` |
-| Action rows | `action.remove-saved-password`, `action.forget-trusted-key` |
+| Action rows | `action.remove-saved-password`, `action.remove-main-password`, `action.remove-separate-ssh-password`, `action.forget-trusted-key` |
 | Unauthenticated session | `session.unauthenticated` |
+| Screen Sharing notice | `transport.cancel`, `transport.continue` |
+| Library recovery | `action.try-again` |
 | Connecting overlay | `session.connecting.cancel` |
 | Failed session | `session.ended.close`, `session.ended.retry` |
 | Floating ring | `ring.move`, `ring.keyboard`, `ring.modifiers`, `ring.shortcuts`, `ring.options`, `ring.modifiers.close`, `ring.modifier.<shift/control/option/command>`, `ring.key.<tab/returnkey/delete/space>` |
@@ -105,6 +107,8 @@ A slug is the name in lowercase, with each run of non-alphanumeric characters re
 
 ## Flows
 
+On first opening a saved Screen each launch, verify the host and port in the transport notice before choosing Continue on the isolated test network. Nearby shows this notice for each new session. Terminal uses its own key check. Sign-in prompts default to one-time use. Turn on Save Password only in flows that exercise persistence.
+
 1. [01-add-screen.md](01-add-screen.md): editor validation and saving a screen
 2. [02-connect-and-keys.md](02-connect-and-keys.md): connect to the fake server, ring modifiers and keys
 3. [03-connection-failure.md](03-connection-failure.md): an unreachable host, the error screen, Retry and Close
@@ -114,3 +118,5 @@ A slug is the name in lowercase, with each run of non-alphanumeric characters re
 7. [07-terminal.md](07-terminal.md): terminal-only computer, host key trust before any password, key bar bytes, changed key, wrong password, background (needs `scripts/qa/fake_ssh.py`)
 
 8. [08-trust-and-input.md](08-trust-and-input.md) covers saved login changes, Observe transitions, gesture sequences and transport release checks.
+9. [09-app-switcher.md](09-app-switcher.md) covers app previews, login focus and returning to an active session.
+10. [10-thumbnail-exit.md](10-thumbnail-exit.md) checks exit latency and stale preview handling.

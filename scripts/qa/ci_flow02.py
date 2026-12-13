@@ -4,6 +4,9 @@
 Builds the app for an iPhone Simulator, adds a screen for scripts/qa/fake_rfb.py through the
 real editor, connects, then checks from the fake server's RFB event log that:
 
+  * a failed first save leaves the draft editable and a retry saves it;
+  * malformed library recovery restores a legacy entry without overwriting the original;
+  * cancelling the transport notice makes no server contact;
   * a None-only server is refused by default and marked after explicit opt-in (#28);
   * Tab on the modifier ring sends exactly Tab down, Tab up;
   * Command then Tab sends Command down, Tab down, Tab up, Command up;
@@ -165,7 +168,8 @@ def build_and_launch():
                 ["xcodebuild", "-project", str(ROOT / "Poltergeist.xcodeproj"),
                  "-scheme", "Poltergeist", "-destination", f"platform=iOS Simulator,id={UDID}",
                  "-derivedDataPath", str(DERIVED), "-skipPackagePluginValidation",
-                 "CODE_SIGNING_ALLOWED=NO", "build"],
+                 # The real editor reads the simulator Keychain. Sign locally with no team identity.
+                 "CODE_SIGN_IDENTITY=-", "CODE_SIGN_STYLE=Manual", "build"],
                 stdout=out, stderr=subprocess.STDOUT)
         if result.returncode != 0:
             raise Fail("xcodebuild failed; see xcodebuild.log")
@@ -195,6 +199,14 @@ def start_fake_server():
     raise Fail(f"fake RFB server did not listen on {PORT}")
 
 
+def library_file():
+    container = run(["xcrun", "simctl", "get_app_container", UDID, BUNDLE_ID, "data"],
+                    capture_output=True).stdout.strip()
+    if not container or not Path(container).is_absolute():
+        raise Fail("missing simulator data container")
+    return Path(container) / "Library/Application Support/Poltergeist/library.json"
+
+
 def add_screen():
     tap_id("library.new-screen")
     wait_until(lambda ids, _: "field.name" in ids, "the screen editor")
@@ -210,15 +222,68 @@ def add_screen():
         axe("key", "42")
     axe("type", str(PORT))
     screenshot("editor")
+    # Block the first atomic write on the newly erased simulator. Never move or
+    # overwrite an existing file. The same draft must save after the retry.
+    library = library_file()
+    library.mkdir(parents=True, exist_ok=False)
+    marker = library / "fixture"
+    marker.touch()
+    try:
+        tap_id("sheet.confirm")
+        wait_until(lambda _, labels: any("try Save again" in label for label in labels),
+                   "actionable storage failure")
+        screenshot("save-retry")
+        axe("tap", "--label", "OK", "--wait-timeout", "10")
+        wait_until(lambda ids, labels: "sheet.confirm" in ids and "Computer Settings" not in labels,
+                   "the original draft after failed save")
+    finally:
+        marker.unlink()
+        library.rmdir()
     tap_id("sheet.confirm")
     wait_until(lambda ids, _: "sheet.confirm" not in ids and SCREEN_ID in ids,
                "the editor to close and the new screen card")
     time.sleep(1.0)
 
 
+def check_library_recovery():
+    """Exercise a legacy saved entry and retry on the disposable Simulator only."""
+    run(["xcrun", "simctl", "terminate", UDID, BUNDLE_ID])
+    library = library_file()
+    snapshot = json.loads(library.read_text())
+    if len(snapshot["screens"]) != 1 or snapshot["screens"][0]["host"] != "127.0.0.1":
+        raise Fail("expected the isolated loopback fixture")
+    snapshot["screens"][0].pop("allowsUnauthenticated", None)
+    malformed = b'{"screens":['
+    library.write_bytes(malformed)
+    try:
+        run(["xcrun", "simctl", "launch", UDID, BUNDLE_ID], capture_output=True)
+        ids = wait_until(lambda ids, _: "action.try-again" in ids, "library recovery")
+        if "library.new-screen" in ids or library.read_bytes() != malformed:
+            raise Fail("malformed library was writable or replaced")
+        screenshot("library-recovery")
+    finally:
+        library.write_text(json.dumps(snapshot))
+    tap_id("action.try-again")
+    wait_until(lambda ids, _: SCREEN_ID in ids, "the restored legacy screen")
+
+
 def check_default_refusal():
     """A generic network error is insufficient. Require an offer, then no selection."""
-    tap_id(SCREEN_ID)
+    controls = {"transport.cancel", "transport.continue"}
+    for action in ("cancel", "continue"):
+        tap_id(SCREEN_ID)
+        wait_until(lambda ids, _: controls <= ids.keys(), "the Screen Sharing notice")
+        if rfb_events():
+            raise Fail("server contacted before acknowledging the transport notice")
+        if action == "cancel":
+            screenshot("transport-notice")
+            tap_id("transport.cancel")
+            wait_until(lambda ids, _: SCREEN_ID in ids and not controls.intersection(ids),
+                       "the library after cancellation")
+            time.sleep(1.0)
+            if rfb_events():
+                raise Fail("cancelling the transport notice contacted the server")
+    tap_id("transport.continue")
     wait_until(lambda ids, labels: "session.ended.close" in ids
                and any("without a password" in label for label in labels),
                "an explanation of the default refusal of None")
@@ -247,7 +312,9 @@ def allow_fixture():
     width, height = display_size()
     toggle = "toggle.allow-unauthenticated"
     for _ in range(5):
-        ids, _ = snapshot()
+        ids, labels = snapshot()
+        if "Computer Settings" in labels:
+            raise Fail("editor reported a settings error. Check simulator signing and Keychain access")
         if toggle in ids and 0.2 * height < ids[toggle][1] < height - 35:
             break
         x = str(round(width * 0.4))
@@ -404,6 +471,7 @@ def main():
         build_and_launch()
         server = start_fake_server()
         add_screen()
+        check_library_recovery()
         check_default_refusal()
         allow_fixture()
         open_while_sheet_closes()

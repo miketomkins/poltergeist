@@ -9,19 +9,33 @@ final class PerformanceProbe: NSObject {
     /// The decoder calls from its own queue. A callback is a region, not a complete frame.
     private final class Regions: @unchecked Sendable {
         private let lock = NSLock()
-        private var count = 0
-
-        func increment() {
-            lock.lock()
-            count += 1
-            lock.unlock()
+        struct Sample {
+            var count = 0
+            var pixels = 0
+            var width = 0
+            var height = 0
+            var resized = false
         }
 
-        func drain() -> Int {
+        private var sample = Sample()
+
+        func increment(pixels: Int, width: Int, height: Int) {
             lock.lock()
             defer { lock.unlock() }
-            let value = count
-            count = 0
+            if sample.count > 0 && (width != sample.width || height != sample.height) {
+                sample.resized = true
+            }
+            sample.count += 1
+            sample.pixels += pixels
+            sample.width = width
+            sample.height = height
+        }
+
+        func drain() -> Sample {
+            lock.lock()
+            defer { lock.unlock() }
+            let value = sample
+            sample = Sample()
             return value
         }
     }
@@ -41,8 +55,12 @@ final class PerformanceProbe: NSObject {
     private var dispatch: Double?
     private var release: Double?
 
-    nonisolated static func incoming() {
-        if enabled { regions.increment() }
+    nonisolated static func incoming(width: UInt16, height: UInt16,
+                                     framebufferWidth: @autoclosure () -> Int,
+                                     framebufferHeight: @autoclosure () -> Int) {
+        guard enabled else { return }
+        regions.increment(pixels: Int(width) * Int(height),
+                          width: framebufferWidth(), height: framebufferHeight())
     }
 
     static func start() {
@@ -128,7 +146,10 @@ final class PerformanceProbe: NSObject {
     private func report(at now: CFTimeInterval) {
         let values = drawCosts.sorted()
         let p95 = values.isEmpty ? -1 : values[Int(ceil(0.95 * Double(values.count))) - 1]
-        print("PG_PERF window seconds=\(now - windowStart) regions=\(Self.regions.drain()) draws=\(values.count) opportunities=\(opportunities) stalls=\(stalls) draw_p95_ms=\(p95)")
+        let sample = Self.regions.drain()
+        print("PG_PERF window seconds=\(now - windowStart) regions=\(sample.count) pixels=\(sample.pixels) "
+              + "width=\(sample.width) height=\(sample.height) resized=\(sample.resized ? 1 : 0) "
+              + "draws=\(values.count) opportunities=\(opportunities) stalls=\(stalls) draw_p95_ms=\(p95)")
         windowStart = now
         drawCosts.removeAll(keepingCapacity: true)
         opportunities = 0

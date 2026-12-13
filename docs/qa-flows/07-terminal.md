@@ -26,7 +26,9 @@ Every check below reads `$D/ssh.jsonl` (one JSON object per line: `listening`, `
 13. Background: `xcrun simctl launch $U com.apple.Preferences`, wait 30 s. **Check:** the log has `closed` *while the app is in the background*. Relaunch Poltergeist. **Check:** "Disconnected" with `terminal.reconnect`; tapping it connects with no trust alert.
 14. Changed key: close the terminal, stop the server and restart it with `--host-key $D/keyB`. Tap `screen.qa-linux`. **Check:** "This Computer's Key Changed" (Close only), and the log has no `auth` line.
 15. Edit `QA Linux`: tap `action.forget-trusted-key`, save. Tap the card. **Check:** the trust alert shows keyB's fingerprint; Trust connects.
-16. Wrong password: restart the server with `--host-key $D/keyB --password changed`. Tap the card. **Check:** the sign-in sheet says the username or password was not accepted; the log has `auth ok:false`. Enter `changed`, Return. **Check:** `auth ok:true`. Close and reopen: it connects without asking (the new password was saved).
+16. Wrong password: restart the server with `--host-key $D/keyB --password changed`. Tap the card. **Check:** the sign-in sheet says the username or password was not accepted; the log has `auth ok:false`. Enable Save Password, then enter `changed` and press Return. **Check:** `auth ok:true`. Close and reopen: it connects without asking (the new password was saved).
 17. A Mac with both: edit a screen, turn `toggle.terminal` on. **Check:** `field.screen-port`, `field.ssh-port` and `field.ssh-username` are all shown; after saving the card has a small terminal badge and its menu shows **Connect** and **Open Terminal**.
 
 **PASS** when every check holds. Stop the server afterwards.
+
+Retry with a different synthetic username and an incorrect password. Cancel the retry prompt, then reconnect. Verify that any stored password is used only with the original saved username. Repeat by letting the prompt exceed the background grace period.

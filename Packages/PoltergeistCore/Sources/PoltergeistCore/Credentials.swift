@@ -22,6 +22,11 @@ public protocol CredentialStore: Sendable {
     func setPassword(_ password: String?, for screenID: UUID, kind: CredentialKind) throws
 }
 
+public enum CredentialChangeError: Error, Equatable {
+    case commitFailed
+    case rollbackFailed
+}
+
 public extension CredentialStore {
     func password(for screenID: UUID) throws -> String? {
         try password(for: screenID, kind: .screen)
@@ -32,9 +37,33 @@ public extension CredentialStore {
     }
 
     /// Removes every saved password of an entry (used when it is deleted).
-    func removeAllPasswords(for screenID: UUID) throws {
-        for kind in CredentialKind.allCases {
-            try setPassword(nil, for: screenID, kind: kind)
+    func removeAllPasswords(for screenID: UUID, commit: () -> Bool = { true }) throws {
+        try applyChanges(CredentialKind.allCases.map { ($0, nil) }, for: screenID, commit: commit)
+    }
+
+    /// The Keychain has no transaction spanning items or the library file. Snapshot
+    /// only the affected items and undo completed writes if a later operation fails.
+    /// Call synchronously on the main actor alongside the corresponding library edit.
+    internal func applyChanges(_ changes: [(CredentialKind, String?)], for id: UUID,
+                               commit: () -> Bool) throws {
+        let plan = try changes.map { kind, newValue in
+            (kind, newValue, try password(for: id, kind: kind))
+        }
+        var undo: [(CredentialKind, String?)] = []
+        do {
+            for (kind, newValue, previous) in plan {
+                try setPassword(newValue, for: id, kind: kind)
+                undo.append((kind, previous))
+            }
+            guard commit() else { throw CredentialChangeError.commitFailed }
+        } catch {
+            var failed = false
+            for (kind, previous) in undo.reversed() {
+                do { try setPassword(previous, for: id, kind: kind) }
+                catch { failed = true }
+            }
+            if failed { throw CredentialChangeError.rollbackFailed }
+            throw error
         }
     }
 
@@ -53,15 +82,39 @@ public enum KeychainError: Error, Equatable, Sendable {
     case invalidData
 }
 
+protocol KeychainWriting: Sendable {
+    func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus
+    func add(_ attributes: [String: Any]) -> OSStatus
+    func delete(_ query: [String: Any]) -> OSStatus
+}
+
+private struct SecurityWriter: KeychainWriting {
+    func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
+        SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+    }
+    func add(_ attributes: [String: Any]) -> OSStatus {
+        SecItemAdd(attributes as CFDictionary, nil)
+    }
+    func delete(_ query: [String: Any]) -> OSStatus {
+        SecItemDelete(query as CFDictionary)
+    }
+}
+
 public final class KeychainCredentialStore: CredentialStore {
+    private let writer: any KeychainWriting
     private let service: String
 
     /// Saved passwords stay on this device: they are not restored to another device from a
     /// backup and are not readable before the first unlock after a restart.
     static let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
 
-    public init(service: String = "com.miketomkins.poltergeist") {
+    public convenience init(service: String = "com.miketomkins.poltergeist") {
+        self.init(service: service, writer: SecurityWriter())
+    }
+
+    init(service: String, writer: any KeychainWriting) {
         self.service = service
+        self.writer = writer
     }
 
     private func baseQuery(for screenID: UUID, kind: CredentialKind = .screen) -> [String: Any] {
@@ -130,17 +183,23 @@ public final class KeychainCredentialStore: CredentialStore {
     }
 
     public func setPassword(_ password: String?, for screenID: UUID, kind: CredentialKind) throws {
-        let deleteStatus = SecItemDelete(baseQuery(for: screenID, kind: kind) as CFDictionary)
-        if deleteStatus != errSecSuccess && deleteStatus != errSecItemNotFound {
-            throw KeychainError.unexpectedStatus(deleteStatus)
+        let query = baseQuery(for: screenID, kind: kind)
+        guard let password else {
+            let status = writer.delete(query)
+            guard status == errSecSuccess || status == errSecItemNotFound else {
+                throw KeychainError.unexpectedStatus(status)
+            }
+            return
         }
-        guard let password = password else { return }
 
-        let attributes = addAttributes(password: password, for: screenID, kind: kind)
-        let addStatus = SecItemAdd(attributes as CFDictionary, nil)
-        guard addStatus == errSecSuccess else {
-            throw KeychainError.unexpectedStatus(addStatus)
+        // Replace in place so denial or a locked Keychain leaves the original usable.
+        var attributes = migrationAttributes()
+        attributes[kSecValueData as String] = Data(password.utf8)
+        var status = writer.update(query, attributes: attributes)
+        if status == errSecItemNotFound {
+            status = writer.add(addAttributes(password: password, for: screenID, kind: kind))
         }
+        guard status == errSecSuccess else { throw KeychainError.unexpectedStatus(status) }
     }
 }
 

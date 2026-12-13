@@ -34,6 +34,8 @@ struct ConnectionEditorView: View {
     @State private var loadedPassword = ""
     @State private var hasStoredPassword = false
     @State private var removeStoredPassword = false
+    @State private var hasSeparateSSHPassword = false
+    @State private var removeSeparateSSH = false
     @State private var errorMessage: String?
 
     init(store: LibraryStore, credentials: CredentialStore, draft: SavedScreen, isNew: Bool) {
@@ -159,9 +161,16 @@ struct ConnectionEditorView: View {
                 }
                 if hasStoredPassword && !removeStoredPassword {
                     RowDivider()
-                    ActionRow(title: "Remove Saved Password", role: .destructive) {
+                    ActionRow(title: hasSeparateSSHPassword ? "Remove Main Password" : "Remove Saved Password",
+                              role: .destructive) {
                         removeStoredPassword = true
                         password = ""
+                    }
+                }
+                if hasSeparateSSHPassword && !removeSeparateSSH {
+                    RowDivider()
+                    ActionRow(title: "Remove Separate SSH Password", role: .destructive) {
+                        removeSeparateSSH = true
                     }
                 }
             } footer: {
@@ -213,7 +222,7 @@ struct ConnectionEditorView: View {
             Text("Only keep passwords if you trust this destination and its accounts. Switching between shared and separate logins clears the separate Terminal password. Your edits to the main password still apply.")
         }
         .alert(
-            "Could Not Save",
+            "Computer Settings",
             isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { if !$0 { errorMessage = nil } }
@@ -253,10 +262,13 @@ struct ConnectionEditorView: View {
     }
 
     private var authenticationFooter: String {
-        if removeStoredPassword && password.isEmpty {
-            return "The saved password will be removed when you save."
-        }
         var parts: [String] = []
+        if removeStoredPassword && password.isEmpty {
+            parts.append("Saving removes the main password.")
+        }
+        if removeSeparateSSH {
+            parts.append("Saving removes the separate SSH password.")
+        }
         if screenEnabled {
             parts.append(os == .mac
                 ? "Use the Mac account's short name and password. Leave Username blank to use a VNC password."
@@ -312,10 +324,17 @@ struct ConnectionEditorView: View {
     private func loadPasswordIfNeeded() {
         guard !didLoadPassword else { return }
         didLoadPassword = true
-        if let stored = try? credentials.password(for: draft.id), !stored.isEmpty {
-            loadedPassword = stored
-            password = stored
-            hasStoredPassword = true
+        guard !isNew else { return }
+        do {
+            let primary = try credentials.password(for: draft.id)
+            hasSeparateSSHPassword = try credentials.password(for: draft.id, kind: .ssh) != nil
+            if let stored = primary, !stored.isEmpty {
+                loadedPassword = stored
+                password = stored
+                hasStoredPassword = true
+            }
+        } catch {
+            errorMessage = "Could not read the saved password. Close and reopen this editor to try again."
         }
     }
 
@@ -351,13 +370,20 @@ struct ConnectionEditorView: View {
             let replacement = !password.isEmpty && (password != loadedPassword || removeStoredPassword)
                 ? password : nil
             try edit.apply(choice ?? .keep, replacement: replacement,
-                           removePrimary: removeStoredPassword, in: credentials)
+                           removePrimary: removeStoredPassword, removeSeparateSSH: removeSeparateSSH,
+                           in: credentials) {
+                store.upsert(screen)
+            }
+            dismiss()
+        } catch CredentialChangeError.commitFailed {
+            store.dismissSaveFailure()
+            errorMessage = "Could not save the computer. Your edits are still here. Check available storage and try Save again."
+        } catch CredentialChangeError.rollbackFailed {
+            store.dismissSaveFailure()
+            errorMessage = "Could not restore all saved passwords. Check both logins before reconnecting."
         } catch {
-            errorMessage = "Could not update passwords in the Keychain. Check saved passwords before trying again."
-            return
+            errorMessage = "Could not update passwords in the Keychain. Your edits are still here. Unlock your device and try Save again."
         }
-        store.upsert(screen)
-        dismiss()
     }
 }
 

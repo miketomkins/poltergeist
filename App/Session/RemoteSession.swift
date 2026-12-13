@@ -53,6 +53,7 @@ final class RemoteSession {
     private(set) var cursorPosition: CGPoint = .zero
     /// Pending credential prompt, if the engine is waiting for the user.
     private(set) var credentialRequest: CredentialRequest?
+    var passwordSaveFailed = false
     /// Pending "address changed" question; the saved password is held back until answered.
     private(set) var addressChange: AddressChangeRequest?
     /// Most recent clipboard text received from the remote computer.
@@ -137,7 +138,6 @@ final class RemoteSession {
     @ObservationIgnored private var credentialCancelledByUser = false
     @ObservationIgnored private var enteredUsername: String?
     @ObservationIgnored private var passwordToPersist: String?
-    @ObservationIgnored private var shouldPersistPassword: Bool?
     @ObservationIgnored private var userRequestedDisconnect = false
     @ObservationIgnored private var disconnectMessage: String?
     @ObservationIgnored private var wasConnectedThisAttempt = false
@@ -168,6 +168,8 @@ final class RemoteSession {
         case .idle, .failed, .disconnected:
             break
         }
+        // Keep a one-time username only across authentication retries in this attempt.
+        enteredUsername = nil
         startPasteboardObservation()
         startAttempt(allowStoredPassword: true, promptError: nil)
     }
@@ -175,6 +177,8 @@ final class RemoteSession {
     /// Closes the connection. When `message` is given the session ends in `.failed(message)`
     /// so the user sees why (for example after a long time in the background).
     func disconnect(message: String? = nil) {
+        passwordToPersist = nil
+        enteredUsername = nil
         if state == .connected { onControlEnding?() }
         answerPendingCredential(with: nil)
         credentialRequest = nil
@@ -230,8 +234,8 @@ final class RemoteSession {
         } else {
             credential = VNCPasswordCredential(password: password)
         }
-        passwordToPersist = password
-        shouldPersistPassword = savePassword
+        let matches = screen.matchesScreenLogin(username, requiresUsername: pendingRequiresUsername)
+        passwordToPersist = savePassword && matches ? password : nil
         credentialsSupplied = true
         usedStoredPassword = false
         state = .connecting
@@ -426,7 +430,6 @@ final class RemoteSession {
         disconnectMessage = nil
         wasConnectedThisAttempt = false
         passwordToPersist = nil
-        shouldPersistPassword = nil
         credentialRequest = nil
         clearAddressChange()
         dragModifiers = []
@@ -497,6 +500,7 @@ final class RemoteSession {
             clearAddressChange()
             state = .connected
             persistPasswordChoice()
+            enteredUsername = nil
             if !isUnauthenticated { reportVerifiedAddresses() }
         case .disconnecting:
             break
@@ -519,8 +523,13 @@ final class RemoteSession {
 
         if allowStoredPassword {
             allowStoredPassword = false
-            let stored = (try? credentials.password(for: screen.id)) ?? nil
-            if let stored, !stored.isEmpty, !(requiresUsername && username.isEmpty) {
+            let stored: String?
+            do { stored = try credentials.password(for: screen.id) }
+            catch {
+                stored = nil
+                nextPromptError = "Could not read the Keychain. Enter a password to sign in once or cancel and retry."
+            }
+            if let stored, !stored.isEmpty, screen.matchesScreenLogin(username, requiresUsername: requiresUsername) {
                 // Hold the saved password until the address check says where it would go.
                 pendingCredentialCompletion = completion
                 pendingRequiresUsername = requiresUsername
@@ -566,7 +575,7 @@ final class RemoteSession {
         guard pendingCredentialCompletion != nil else { return }
         credentialsSupplied = true
         usedStoredPassword = true
-        let username = enteredUsername ?? screen.username
+        let username = screen.username
         if pendingRequiresUsername {
             answerPendingCredential(with: VNCUsernamePasswordCredential(username: username, password: stored))
         } else {
@@ -625,6 +634,7 @@ final class RemoteSession {
     }
 
     private func handleEngineDisconnect(error: Error?) {
+        passwordToPersist = nil
         PerformanceProbe.stop()
         remoteClipboardText = nil
         let wasConnected = wasConnectedThisAttempt
@@ -659,14 +669,11 @@ final class RemoteSession {
     }
 
     private func persistPasswordChoice() {
-        guard let shouldPersist = shouldPersistPassword else { return }
-        if shouldPersist, let password = passwordToPersist {
-            try? credentials.setPassword(password, for: screen.id)
-        } else if !shouldPersist {
-            try? credentials.setPassword(nil, for: screen.id)
-        }
+        guard let password = passwordToPersist else { return }
         passwordToPersist = nil
-        shouldPersistPassword = nil
+        guard !isUnauthenticated else { return }
+        do { try credentials.setPassword(password, for: screen.id) }
+        catch { passwordSaveFailed = true }
     }
 
     // MARK: - Pasteboard
@@ -945,7 +952,9 @@ private final class EngineDelegate: NSObject, VNCConnectionDelegate {
                     didUpdateFramebuffer framebuffer: VNCFramebuffer,
                     x: UInt16, y: UInt16,
                     width: UInt16, height: UInt16) {
-        PerformanceProbe.incoming()
+        PerformanceProbe.incoming(width: width, height: height,
+                                  framebufferWidth: Int(framebuffer.size.width),
+                                  framebufferHeight: Int(framebuffer.size.height))
         let rect = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
         lock.lock()
         dirtyRect = dirtyRect.union(rect)
