@@ -1,10 +1,6 @@
 # Poltergeist module contracts
 
-Three areas, three owners. Do not edit files outside your area. Code against these signatures exactly.
-Targets: iOS 17 / iPadOS 17, Swift 5.10+ (Swift 5 language mode), SwiftUI, Observation framework.
-Nobody can compile on the build machine (Linux, no Swift toolchain). CI on a macOS runner is the first compile.
-So: be conservative, avoid exotic APIs, double check every signature you call, no placeholder or TODO stubs.
-Never use em dashes in comments, docs or UI strings.
+Historical design notes from the initial implementation. Signatures and ownership below describe that snapshot. Consult the [current architecture](architecture.md) and Swift declarations for current interfaces, including Terminal.
 
 ## Area A: Packages/PoltergeistCore (Swift package, product `PoltergeistCore`)
 
