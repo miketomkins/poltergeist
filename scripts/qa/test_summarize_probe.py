@@ -34,6 +34,16 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summarize((SOURCE + line).splitlines(), (7680, 2160))
 
+    def test_motion_requires_one_continuous_session(self):
+        for boundary in ("PG_PERF stop\n", "PG_PERF start\n", "PG_PERF stop\nPG_PERF start\n"):
+            lines = (SOURCE + WINDOW * 14 + boundary + WINDOW * 14).splitlines()
+            with self.subTest(boundary=boundary):
+                with self.assertRaises(ValueError):
+                    summarize(lines, (7680, 2160))
+                self.assertEqual(summarize(lines)["windows"], 28)
+        single = (SOURCE + "PG_PERF start\n" + WINDOW * 28 + "PG_PERF stop\n").splitlines()
+        self.assertEqual(summarize(single, (7680, 2160))["windows"], 28)
+
     def test_three_trial_report(self):
         with tempfile.TemporaryDirectory() as tmp:
             paths = [Path(tmp) / str(i) for i in range(3)]

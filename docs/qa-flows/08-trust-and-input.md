@@ -19,4 +19,7 @@ Use synthetic accounts on isolated test hosts. Record build, upgrade path, platf
 6. Switch to Observe with a modifier or mouse button held. Verify one final release, then no further remote input. Verify local panning and zooming and no clipboard traffic in either direction. Resume Control and confirm no replay. Repeat after reconnecting while observing.
 7. Run the [measurement procedure](../benchmarks.md). Record press and release timing separately. Test a control that activates on release in addition to the mouse-down fixture. Report any duplicate actions or stuck buttons.
 
+8. With separate synthetic Screen and Terminal accounts, remove just the Terminal password. Save and reopen the editor. Confirm Screen still signs in and Terminal prompts. Restore both passwords and repeat in the other direction. Cancel each edit once and check that neither credential changed.
+9. Sign in once with a different Screen username. A rejected login may suggest that name during retry. Disconnect and reconnect manually. Check that the saved account is offered again. Verify that no one-time password was persisted.
+
 A successful test of the login policy alone cannot clear the transport, migration or device checks. Record remaining risks before any decision to expand the beta.

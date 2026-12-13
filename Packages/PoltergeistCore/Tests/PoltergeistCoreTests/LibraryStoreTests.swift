@@ -153,6 +153,69 @@ final class LibraryStoreTests: XCTestCase {
         }
     }
 
+    func testDuplicateRecordIDsBlockWritesAndPruning() throws {
+        let url = makeTempFileURL()
+        let store = LibraryStore(fileURL: url)
+        let id = UUID()
+        XCTAssertTrue(store.upsert(SavedScreen(name: "A", host: "a")))
+        store.upsert(ScreenGroup(name: "Group"))
+        try store.thumbnails.save(Data([1]), for: id)
+        let original = try Data(contentsOf: url)
+        for key in ["screens", "groups"] {
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: original) as? [String: Any])
+            let records = try XCTUnwrap(json[key] as? [[String: Any]])
+            json[key] = records + records
+            let duplicate = try JSONSerialization.data(withJSONObject: json)
+            try duplicate.write(to: url)
+            let reopened = LibraryStore(fileURL: url)
+            XCTAssertEqual(reopened.loadFailure, .malformed)
+            XCTAssertFalse(reopened.delete(screenID: id))
+            XCTAssertEqual(try Data(contentsOf: url), duplicate)
+            XCTAssertEqual(reopened.thumbnails.data(for: id), Data([1]))
+        }
+    }
+
+    func testOnlyCommittedDestinationEditsInvalidatePreviews() throws {
+        let url = makeTempFileURL()
+        let store = LibraryStore(fileURL: url, onSaveFailure: { _ in })
+        var screen = SavedScreen(name: "A", host: "a.local")
+        XCTAssertTrue(store.upsert(screen))
+        let key = store.previewCacheKey(for: screen.id)
+        let capture = store.thumbnails.beginCapture(for: screen.id)
+        XCTAssertTrue(try store.thumbnails.save(Data([1]), ifCurrent: capture))
+        screen.name = "Rename"
+        screen.host = "A.local"
+        XCTAssertTrue(store.upsert(screen))
+        XCTAssertEqual(store.previewCacheKey(for: screen.id), key)
+        XCTAssertTrue(store.thumbnails.isLastWritten(capture))
+
+        let fm = FileManager.default
+        let saved = url.appendingPathExtension("saved")
+        try fm.moveItem(at: url, to: saved)
+        try fm.createDirectory(at: url, withIntermediateDirectories: false)
+        try Data([2]).write(to: url.appendingPathComponent("block"))
+        screen.setHost("b.local")
+        XCTAssertFalse(store.upsert(screen))
+        XCTAssertEqual(store.previewCacheKey(for: screen.id), key)
+        XCTAssertTrue(store.thumbnails.isLastWritten(capture))
+        XCTAssertEqual(store.thumbnails.data(for: screen.id), Data([1]))
+
+        try fm.removeItem(at: url)
+        try fm.moveItem(at: saved, to: url)
+        XCTAssertTrue(store.upsert(screen))
+        let updatedKey = store.previewCacheKey(for: screen.id)
+        XCTAssertNotEqual(updatedKey, key)
+        XCTAssertFalse(store.thumbnails.isLastWritten(capture))
+        XCTAssertFalse(try store.thumbnails.save(Data([3]), ifCurrent: capture))
+        XCTAssertNil(store.thumbnails.data(for: screen.id))
+
+        try store.thumbnails.save(Data([4]), for: screen.id)
+        screen.port += 1
+        XCTAssertTrue(store.upsert(screen))
+        XCTAssertNotEqual(store.previewCacheKey(for: screen.id), updatedKey)
+        XCTAssertNil(LibraryStore(fileURL: url).thumbnails.data(for: screen.id))
+    }
+
     func testRetryAfterReadFailureOnlyPrunesAfterValidSnapshot() throws {
         let url = makeTempFileURL()
         let screen = SavedScreen(name: "A", host: "a")

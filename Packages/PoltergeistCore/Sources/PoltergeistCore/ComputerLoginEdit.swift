@@ -55,10 +55,12 @@ public struct ComputerLoginEdit {
     /// Never revive a separate SSH item when switching to a shared login or back again.
     /// A replacement typed into the editor applies only to the primary account.
     public func apply(_ choice: Choice, replacement: String?, removePrimary: Bool,
+                      removeSeparateSSH: Bool = false,
                       in store: CredentialStore, commit: () -> Bool = { true }) throws {
         var changes: [(CredentialKind, String?)] = []
-        if changesIdentity && (choice == .forget || original.sshCredentialKind != .ssh
-            || updated.sshCredentialKind != .ssh || !original.sshEnabled || !updated.sshEnabled) {
+        let retireSeparateLogin = changesIdentity && (original.sshCredentialKind != .ssh
+            || updated.sshCredentialKind != .ssh || !original.sshEnabled || !updated.sshEnabled)
+        if removeSeparateSSH || choice == .forget || retireSeparateLogin {
             changes.append((.ssh, nil))
         }
         if let replacement {

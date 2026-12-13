@@ -168,6 +168,8 @@ final class RemoteSession {
         case .idle, .failed, .disconnected:
             break
         }
+        // Keep a one-time username only across authentication retries in this attempt.
+        enteredUsername = nil
         startPasteboardObservation()
         startAttempt(allowStoredPassword: true, promptError: nil)
     }
@@ -175,6 +177,8 @@ final class RemoteSession {
     /// Closes the connection. When `message` is given the session ends in `.failed(message)`
     /// so the user sees why (for example after a long time in the background).
     func disconnect(message: String? = nil) {
+        passwordToPersist = nil
+        enteredUsername = nil
         if state == .connected { onControlEnding?() }
         answerPendingCredential(with: nil)
         credentialRequest = nil
@@ -496,6 +500,7 @@ final class RemoteSession {
             clearAddressChange()
             state = .connected
             persistPasswordChoice()
+            enteredUsername = nil
             if !isUnauthenticated { reportVerifiedAddresses() }
         case .disconnecting:
             break
@@ -629,6 +634,7 @@ final class RemoteSession {
     }
 
     private func handleEngineDisconnect(error: Error?) {
+        passwordToPersist = nil
         PerformanceProbe.stop()
         remoteClipboardText = nil
         let wasConnected = wasConnectedThisAttempt

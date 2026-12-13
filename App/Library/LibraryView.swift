@@ -51,7 +51,7 @@ struct LibraryView: View {
     init(store: LibraryStore, credentials: CredentialStore) {
         self.store = store
         self.credentials = credentials
-        _thumbnailImages = State(initialValue: ThumbnailImages(store: store.thumbnails))
+        _thumbnailImages = State(initialValue: ThumbnailImages(library: store))
     }
 
     private var layout: LibraryLayout {
@@ -248,7 +248,7 @@ struct LibraryView: View {
             )
         }
         .onAppear { prepareLibrary() }
-        .task(id: store.screens.map(\.id)) {
+        .task(id: store.screens.map { store.previewCacheKey(for: $0.id) }) {
             await thumbnailImages.preload(store.screens.map(\.id))
         }
         .onDisappear { browser.stop() }

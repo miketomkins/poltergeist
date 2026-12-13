@@ -93,7 +93,7 @@ PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
 | Text fields | `field.name`, `field.host`, `field.screen-port`, `field.ssh-port`, `field.username`, `field.password`, `field.ssh-username` |
 | Pickers | `picker.operating-system`, `picker.group`, `picker.control-mode` |
 | Toggles | `toggle.screen`, `toggle.terminal`, `toggle.observe-only`, `toggle.clipboard-sync`, `toggle.allow-unauthenticated`, `toggle.save-password` |
-| Action rows | `action.remove-saved-password`, `action.forget-trusted-key` |
+| Action rows | `action.remove-saved-password`, `action.remove-main-password`, `action.remove-separate-ssh-password`, `action.forget-trusted-key` |
 | Unauthenticated session | `session.unauthenticated` |
 | Screen Sharing notice | `transport.cancel`, `transport.continue` |
 | Library recovery | `action.try-again` |

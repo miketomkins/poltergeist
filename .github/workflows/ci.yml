@@ -18,6 +18,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Test RFB fixtures and motion summaries
+        run: |
+          python3 -B -m unittest discover -s scripts/qa -p 'test_*.py'
+          python3 -B scripts/qa/summarize_probe.py --self-test
       - name: Run PoltergeistCore tests
         run: swift test --package-path Packages/PoltergeistCore
       # PoltergeistSSH's live tests run against scripts/qa/fake_ssh.py (paramiko, pinned).

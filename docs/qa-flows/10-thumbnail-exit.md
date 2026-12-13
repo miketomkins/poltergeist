@@ -7,4 +7,6 @@ Use a dedicated installation with 50 synthetic saved computers, an isolated desk
 3. Repeat while reconnecting immediately to a different numbered card on the same computer. After the second close, check that the latest card remains visible after relaunch. Repeat with deletion immediately after closing. Confirm the entry and preview file stay absent after relaunch.
 4. Compare card orientation, aspect ratio, color and readability on iPhone and iPad, including the blurred connecting overlay. Repeat at dual 4K where available and record negotiated dimensions separately.
 
+5. After closing, change the saved host or Screen port while the preview is pending. Verify the old image does not appear for the new destination, including after relaunch. A failed edit should retain the original card.
+
 Run `swift test --package-path Packages/PoltergeistCore --filter ThumbnailCaptureTests` for deterministic checks of mutable pixels, delayed completion, reconnect and deletion. These tests do not measure interaction latency.

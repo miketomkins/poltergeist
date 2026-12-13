@@ -19,6 +19,7 @@ public final class ThumbnailStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var latest: [UUID: UUID] = [:]
+    private var written: [UUID: UUID] = [:]
 
     public func beginCapture(for screenID: UUID) -> Capture {
         let capture = Capture(screenID: screenID)
@@ -30,11 +31,18 @@ public final class ThumbnailStore: @unchecked Sendable {
         lock.withLock { latest[capture.screenID] == capture.token }
     }
 
+    /// Starting a reconnect does not replace the last frame already on disk.
+    /// Its publication can still be pending when the new session starts.
+    public func isLastWritten(_ capture: Capture) -> Bool {
+        lock.withLock { written[capture.screenID] == capture.token }
+    }
+
     /// Validate and write as one operation relative to deletion and newer sessions.
     public func save(_ data: Data, ifCurrent capture: Capture) throws -> Bool {
         try lock.withLock {
             guard latest[capture.screenID] == capture.token else { return false }
             try write(data, for: capture.screenID)
+            written[capture.screenID] = capture.token
             return true
         }
     }
@@ -53,8 +61,9 @@ public final class ThumbnailStore: @unchecked Sendable {
 
     public func save(_ data: Data, for screenID: UUID) throws {
         try lock.withLock {
-            latest[screenID] = nil
             try write(data, for: screenID)
+            latest[screenID] = nil
+            written[screenID] = nil
         }
     }
 
@@ -76,6 +85,7 @@ public final class ThumbnailStore: @unchecked Sendable {
     public func delete(for screenID: UUID) {
         lock.withLock {
             latest[screenID] = nil
+            written[screenID] = nil
             try? fileManager.removeItem(at: url(for: screenID))
         }
     }
@@ -85,6 +95,7 @@ public final class ThumbnailStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         latest = latest.filter { screenIDs.contains($0.key) }
+        written = written.filter { screenIDs.contains($0.key) }
         guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
             return
         }

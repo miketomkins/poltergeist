@@ -22,6 +22,7 @@ def summarize(lines, framebuffer=None):
     taps = []
     windows = []
     fixture = None
+    session_ended = False
     for line in lines:
         if framebuffer and "PG_FIXTURE " in line:
             if fixture is not None:
@@ -32,7 +33,12 @@ def summarize(lines, framebuffer=None):
         if not marker:
             continue
         kind, _, fields = record.strip().partition(" ")
+        # Trimming may leave outer lifecycle markers. Never join windows across a reconnect.
+        if framebuffer and windows and kind in ("start", "stop"):
+            session_ended = True
         if kind in ("tap", "window"):
+            if session_ended:
+                raise ValueError
             parsed = numbers(fields)
             (taps if kind == "tap" else windows).append(parsed)
     result = {"taps": len(taps), "windows": len(windows)}

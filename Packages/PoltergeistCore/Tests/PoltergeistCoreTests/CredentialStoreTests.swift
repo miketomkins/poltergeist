@@ -111,6 +111,40 @@ extension CredentialStoreTests {
         XCTAssertNil(writer.value)
     }
 
+    func testEditorRemovesEachSavedLoginIndependentlyWithoutChangingIdentity() throws {
+        let screen = SavedScreen(name: "Example", host: "test.invalid", username: "one",
+                                 sshEnabled: true, sshUsername: "two")
+        let items = InMemoryCredentialStore()
+        let edit = ComputerLoginEdit(original: screen, updated: screen)
+        try items.setPassword("primary", for: screen.id)
+        try items.setPassword("separate", for: screen.id, kind: .ssh)
+        try edit.apply(.keep, replacement: nil, removePrimary: true, in: items)
+        XCTAssertNil(try items.password(for: screen.id))
+        XCTAssertEqual(try items.password(for: screen.id, kind: .ssh), "separate")
+        try edit.apply(.keep, replacement: nil, removePrimary: false, removeSeparateSSH: true, in: items)
+        XCTAssertNil(try items.password(for: screen.id, kind: .ssh))
+        try items.setPassword("primary", for: screen.id)
+        try items.setPassword("separate", for: screen.id, kind: .ssh)
+        try edit.apply(.keep, replacement: nil, removePrimary: false, removeSeparateSSH: true, in: items)
+        XCTAssertEqual(try items.password(for: screen.id), "primary")
+        XCTAssertNil(try items.password(for: screen.id, kind: .ssh))
+    }
+
+    func testSeparateRemovalAndPrimaryReplacementRollBackTogether() throws {
+        let screen = SavedScreen(name: "Example", host: "test.invalid", username: "one",
+                                 sshEnabled: true, sshUsername: "two")
+        let items = InMemoryCredentialStore()
+        let edit = ComputerLoginEdit(original: screen, updated: screen)
+        try items.setPassword("primary", for: screen.id)
+        try items.setPassword("separate", for: screen.id, kind: .ssh)
+        XCTAssertThrowsError(try edit.apply(.keep, replacement: "new", removePrimary: false,
+                                            removeSeparateSSH: true, in: items, commit: { false })) {
+            XCTAssertEqual($0 as? CredentialChangeError, .commitFailed)
+        }
+        XCTAssertEqual(try items.password(for: screen.id), "primary")
+        XCTAssertEqual(try items.password(for: screen.id, kind: .ssh), "separate")
+    }
+
     func testEditorFailedReplacementRestoresSeparateLogin() throws {
         let screen = SavedScreen(name: "Example", host: "test.invalid", username: "one",
                                  sshEnabled: true, sshUsername: "two")

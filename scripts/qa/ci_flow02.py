@@ -4,6 +4,7 @@
 Builds the app for an iPhone Simulator, adds a screen for scripts/qa/fake_rfb.py through the
 real editor, connects, then checks from the fake server's RFB event log that:
 
+  * a failed first save leaves the draft editable and a retry saves it;
   * malformed library recovery restores a legacy entry without overwriting the original;
   * cancelling the transport notice makes no server contact;
   * a None-only server is refused by default and marked after explicit opt-in (#28);
@@ -198,6 +199,14 @@ def start_fake_server():
     raise Fail(f"fake RFB server did not listen on {PORT}")
 
 
+def library_file():
+    container = run(["xcrun", "simctl", "get_app_container", UDID, BUNDLE_ID, "data"],
+                    capture_output=True).stdout.strip()
+    if not container or not Path(container).is_absolute():
+        raise Fail("missing simulator data container")
+    return Path(container) / "Library/Application Support/Poltergeist/library.json"
+
+
 def add_screen():
     tap_id("library.new-screen")
     wait_until(lambda ids, _: "field.name" in ids, "the screen editor")
@@ -213,6 +222,23 @@ def add_screen():
         axe("key", "42")
     axe("type", str(PORT))
     screenshot("editor")
+    # Block the first atomic write on the newly erased simulator. Never move or
+    # overwrite an existing file. The same draft must save after the retry.
+    library = library_file()
+    library.mkdir(parents=True, exist_ok=False)
+    marker = library / "fixture"
+    marker.touch()
+    try:
+        tap_id("sheet.confirm")
+        wait_until(lambda _, labels: any("try Save again" in label for label in labels),
+                   "actionable storage failure")
+        screenshot("save-retry")
+        axe("tap", "--label", "OK", "--wait-timeout", "10")
+        wait_until(lambda ids, labels: "sheet.confirm" in ids and "Computer Settings" not in labels,
+                   "the original draft after failed save")
+    finally:
+        marker.unlink()
+        library.rmdir()
     tap_id("sheet.confirm")
     wait_until(lambda ids, _: "sheet.confirm" not in ids and SCREEN_ID in ids,
                "the editor to close and the new screen card")
@@ -222,9 +248,7 @@ def add_screen():
 def check_library_recovery():
     """Exercise a legacy saved entry and retry on the disposable Simulator only."""
     run(["xcrun", "simctl", "terminate", UDID, BUNDLE_ID])
-    container = run(["xcrun", "simctl", "get_app_container", UDID, BUNDLE_ID, "data"],
-                    capture_output=True).stdout.strip()
-    library = Path(container) / "Library/Application Support/Poltergeist/library.json"
+    library = library_file()
     snapshot = json.loads(library.read_text())
     if len(snapshot["screens"]) != 1 or snapshot["screens"][0]["host"] != "127.0.0.1":
         raise Fail("expected the isolated loopback fixture")

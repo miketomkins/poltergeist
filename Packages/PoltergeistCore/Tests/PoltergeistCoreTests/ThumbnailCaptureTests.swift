@@ -22,6 +22,22 @@ final class ThumbnailCaptureTests: XCTestCase {
         XCTAssertEqual(store.data(for: id), Data([3]))
     }
 
+    func testReconnectWithoutFrameKeepsPendingPublicationUntilAReplacementIsWritten() throws {
+        let store = makeStore()
+        let id = UUID()
+        let first = store.beginCapture(for: id)
+        XCTAssertTrue(try store.save(Data([1]), ifCurrent: first))
+        let next = store.beginCapture(for: id)
+        XCTAssertFalse(store.isCurrent(first))
+        XCTAssertTrue(store.isLastWritten(first))
+        XCTAssertFalse(store.isLastWritten(next))
+        XCTAssertTrue(try store.save(Data([2]), ifCurrent: next))
+        XCTAssertFalse(store.isLastWritten(first))
+        XCTAssertTrue(store.isLastWritten(next))
+        try store.save(Data([3]), for: id)
+        XCTAssertFalse(store.isLastWritten(next))
+    }
+
     func testDeleteBetweenWriteAndPublicationInvalidatesPendingCacheUpdate() throws {
         let store = makeStore()
         let id = UUID()
@@ -29,6 +45,7 @@ final class ThumbnailCaptureTests: XCTestCase {
         XCTAssertTrue(try store.save(Data([1]), ifCurrent: capture))
         store.delete(for: id)
         XCTAssertFalse(store.isCurrent(capture))
+        XCTAssertFalse(store.isLastWritten(capture))
         XCTAssertFalse(try store.save(Data([2]), ifCurrent: capture))
         XCTAssertNil(store.data(for: id))
     }

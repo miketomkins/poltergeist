@@ -14,6 +14,9 @@ public final class LibraryStore {
     public private(set) var loadFailure: LoadFailure?
     public private(set) var saveFailed = false
 
+    // A saved computer can change destinations without changing its ID. Retire
+    // cached pixels and any pending cache reads when the edit becomes durable.
+    private var previewKeys: [UUID: UUID] = [:]
     private let fileURL: URL
     public let thumbnails: ThumbnailStore
     private let onSaveFailure: (String) -> Void
@@ -47,21 +50,35 @@ public final class LibraryStore {
         saveFailed = false
     }
 
+    public func previewCacheKey(for screenID: UUID) -> UUID {
+        previewKeys[screenID] ?? screenID
+    }
+
     @discardableResult
     public func upsert(_ screen: SavedScreen) -> Bool {
-        commit { snapshot in
+        var changedDestination = false
+        let saved = commit { snapshot in
             if let index = snapshot.screens.firstIndex(where: { $0.id == screen.id }) {
+                let previous = snapshot.screens[index]
+                changedDestination = !screen.hasSameHost(as: previous) || screen.port != previous.port
+                    || screen.username != previous.username || screen.screenEnabled != previous.screenEnabled
                 snapshot.screens[index] = screen
             } else {
                 snapshot.screens.append(screen)
             }
         }
+        if saved && changedDestination {
+            thumbnails.delete(for: screen.id)
+            previewKeys[screen.id] = UUID()
+        }
+        return saved
     }
 
     @discardableResult
     public func delete(screenID: UUID) -> Bool {
         guard commit({ $0.screens.removeAll { $0.id == screenID } }) else { return false }
         thumbnails.delete(for: screenID)
+        previewKeys[screenID] = nil
         return true
     }
 
@@ -126,6 +143,12 @@ public final class LibraryStore {
         decoder.dateDecodingStrategy = .iso8601
         do {
             let snapshot = try decoder.decode(Snapshot.self, from: data)
+            // Duplicate IDs would alias previews or cause one deletion to remove multiple records.
+            guard Set(snapshot.screens.map(\.id)).count == snapshot.screens.count,
+                  Set(snapshot.groups.map(\.id)).count == snapshot.groups.count else {
+                loadFailure = .malformed
+                return
+            }
             screens = snapshot.screens
             groups = snapshot.groups
             loadFailure = nil
