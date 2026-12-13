@@ -2,7 +2,9 @@
 
 # Poltergeist
 
-A personal VNC client for iPhone and iPad, built for the stock macOS Screen Sharing server over your local network or Tailscale.
+A native Screen Sharing and SSH client for iPhone and iPad. Connect directly to your computers over a local network or Tailscale.
+
+[Roadmap](ROADMAP.md) · [Security](SECURITY.md) · [Architecture](docs/architecture.md) · [Release checklist](docs/release-criteria.md)
 
 *Your Mac's cursor is moving and nobody is there.*
 
@@ -18,7 +20,9 @@ No séance required. Chains optional.
 
 ## Status
 
-v0.1, the first slice.
+[TestFlight 0.9.1](CHANGELOG.md) for iOS and iPadOS 17 or later.
+
+- SSH terminal with password sign-in and host key verification. Save a terminal-only computer or enable both services and choose Open Terminal from the computer's context menu.
 
 - Standard-quality Screen Sharing only.
 - No audio.
@@ -50,11 +54,15 @@ Give the Mac a stable address: a Tailscale MagicDNS name, or a DHCP reservation 
 
 On the first launch iOS asks for Local Network access. Allow it, or Nearby discovery and local connections will not work. You can change this later in Settings > Poltergeist.
 
+## Prepare a terminal
+
+Enable Remote Login on a Mac or use an existing SSH server. Enable Terminal in the computer editor, confirm the username and port (usually 22), and verify the fingerprint with the server administrator before trusting a new key. Key-only servers are not supported yet.
+
 ## Tailscale
 
 A Tailscale MagicDNS name works as the host, for example `my-mac.your-tailnet.ts.net`. WireGuard already encrypts the path between your devices.
 
-Without Tailscale, the connection itself is not encrypted. Poltergeist protects only the password exchange during login; after that, the screen, your keystrokes and the clipboard travel in plaintext, and anyone positioned in the middle of the network could capture the Mac password or send input of their own. Use Poltergeist only over Tailscale or a trusted local network, and never forward port 5900 to the internet.
+Standard Screen Sharing has no built-in session encryption in this client. SSH protects only the terminal session. After VNC login, the screen, keystrokes and clipboard travel in plaintext unless the network path is protected. An active intermediary can also compromise login. Prefer Tailscale for Screen Sharing and never forward port 5900 to the internet.
 
 ## Repository layout
 
@@ -64,11 +72,13 @@ App/                     iOS app target (SwiftUI)
   Library/               Saved screens list, editor, groups
   Discovery/             Bonjour browser for _rfb._tcp
   Session/               Remote session view and RoyalVNCKit wrapper
+  Terminal/              SSH session UI and SwiftTerm integration
   Assets.xcassets/       Accent color and app icon set
 Packages/PoltergeistCore Swift package: models, storage, keymaps, viewport math, tests
-docs/contracts.md        Module contracts between the areas
+Packages/PoltergeistSSH  SSH transport and host key handling
+docs/architecture.md     Module boundaries and data flow
 project.yml              XcodeGen project definition
-.github/workflows/ci.yml Core tests and simulator build on macOS
+.github/workflows/ci.yml Core and SSH tests, simulator build and QA
 ```
 
 ## Contributing and releases
