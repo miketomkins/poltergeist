@@ -120,3 +120,4 @@ On first opening a saved Screen each launch, verify the host and port in the tra
 8. [08-trust-and-input.md](08-trust-and-input.md) covers saved login changes, Observe transitions, gesture sequences and transport release checks.
 9. [09-app-switcher.md](09-app-switcher.md) covers app previews, login focus and returning to an active session.
 10. [10-thumbnail-exit.md](10-thumbnail-exit.md) checks exit latency and stale preview handling.
+11. [11-input-trials.md](11-input-trials.md) compares cursor precision, two-finger scrolling and cancellation on a synthetic desktop.

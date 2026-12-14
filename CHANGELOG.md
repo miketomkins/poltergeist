@@ -13,6 +13,8 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 - Switching to Observe releases held controls and pauses clipboard sync. Returning to Control skips text copied while observing ([#59](https://github.com/miketomkins/poltergeist/issues/59)).
 
 ### Changed
+- Try per-session [pointer acceleration](https://github.com/miketomkins/poltergeist/issues/69) in Trackpad mode and optional [two-finger momentum](https://github.com/miketomkins/poltergeist/issues/71) under Input Settings. Both start off.
+- Add offline reports for [tap timing](https://github.com/miketomkins/poltergeist/issues/68) and [hour-long sessions](https://github.com/miketomkins/poltergeist/issues/74).
 - Preserve an unreadable library and its previews while offering recovery ([#61](https://github.com/miketomkins/poltergeist/issues/61)).
 - Save previews in the background and clear old images when a saved destination changes ([#73](https://github.com/miketomkins/poltergeist/issues/73)).
 - Check motion measurements against negotiated dimensions, including dual 4K ([#66](https://github.com/miketomkins/poltergeist/issues/66)).

@@ -64,7 +64,15 @@ final class RemoteSession {
     private(set) var scalingRequest = ScalingRequest(scaling: .fit, id: 0)
 
     var modifiers = ModifierState()
-    var controlMode: ControlMode
+    var controlMode: ControlMode {
+        willSet { if newValue != controlMode { onScrollEnding?() } }
+    }
+    // Keep trial settings local to this connection. A new session starts at the baseline.
+    var pointerAcceleration = false
+    var scrollMomentum = false {
+        willSet { if newValue != scrollMomentum { onScrollEnding?() } }
+    }
+    @ObservationIgnored var onScrollEnding: (@MainActor () -> Void)?
     var isKeyboardVisible = false
 
     /// True while no input is sent. Starts from the saved setting. A session opened for control
@@ -634,6 +642,7 @@ final class RemoteSession {
     }
 
     private func handleEngineDisconnect(error: Error?) {
+        onScrollEnding?()
         passwordToPersist = nil
         PerformanceProbe.stop()
         remoteClipboardText = nil
