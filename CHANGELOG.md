@@ -4,6 +4,10 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-13
+
+TestFlight build 0.9.3, build 202612140045 (internal testing only). Includes the 0.9.2 changes from [#87](https://github.com/miketomkins/poltergeist/pull/87), which were never uploaded separately.
+
 ### Security
 - Explain Screen Sharing limitations before connecting and offer cancellation ([#58](https://github.com/miketomkins/poltergeist/issues/58)).
 - Cover app previews when leaving a session or sign-in sheet ([#64](https://github.com/miketomkins/poltergeist/issues/64)).
