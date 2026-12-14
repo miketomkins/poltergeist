@@ -12,6 +12,7 @@ On the test Mac running macOS 14 or newer, from the repo root:
 swiftc scripts/qa/motion_fixture.swift -o /tmp/pgmotion
 python3 scripts/qa/summarize_probe.py --self-test
 python3 -B scripts/qa/test_summarize_probe.py
+python3 -B scripts/qa/test_tap_report.py
 ```
 
 ## Motion
@@ -39,9 +40,44 @@ Regions are engine callbacks, not server frames. Draws count canvas updates. Opp
 
 ## Input
 
-Run `/tmp/pgmotion tap` on the test Mac. Each mouse-down toggles the target color. Quit the fixture with Command-Q on the Mac. Record 100 isolated taps at least one second apart in each mode on LAN and again over a remote route. Aim inside the target, including with the remote pointer in Trackpad mode. Keep the fixture active. Test double taps, drags and cancellation separately.
+Run `/tmp/pgmotion tap` on the synthetic Mac. Each mouse-down toggles the target color. Quit with Command-Q on that Mac. Use the same phone, OS, power state, framebuffer and zoom for both builds. Record **100 ordinary finger taps per row per build** in separate sessions. Use `tailscale` for a remote Tailscale path or `remote` for another protected remote route. Verify the route independently.
 
-Summarize each mode and route independently. Probe tap times are milliseconds from the app's finger-up hook to local acknowledgment and the enqueue of mouse-down and mouse-up separately (Touch enqueues both in one synchronous call), measured with CACurrentMediaTime. Missing or cancelled stages stay separate. These timings exclude physical display delay. Film the finger and device together at a known frame rate. Count video frames from release to visible local feedback and to the first remote color change, then multiply by 1000 and divide by frames per second. Record missing, duplicate or unintended actions manually. Match video count against probe count and investigate gaps before interpreting percentiles.
+| Mode | LAN | Remote |
+| --- | --- | --- |
+| Touch | 100 | 100 |
+| Trackpad | 100 | 100 |
+
+Select the mode before connecting. Keep the target foregrounded. Touch inside it in Touch mode and position the pointer inside it in Trackpad mode. Leave at least two seconds between taps, allowing the previous response to settle. Use a separate run for double taps, drags, hardware pointers and intentional cancellation. Wait for the last response before disconnecting. Keep the entire probe log from `PG_PERF start` through `PG_PERF stop`.
+
+### Record and score visible feedback locally
+
+1. Mount a second camera so the finger, feedback ring and target on the phone display are visible together. Use a known constant capture rate, preferably 240 fps. Check for dropped frames and use the original capture rate even when playback is slower. Keep recordings local.
+2. Step through the recording. Set frame zero for each attempt to the first frame showing finger separation. Record frame offsets to the first visible local ring and first changed remote target color **on the phone**. A same-frame response is 0. Leave an obscured or missing local response blank. At 240 fps one frame is about 4.17 ms. Include that uncertainty when comparing runs.
+3. Create a CSV with one row per physical attempt numbered 1–100. Count a single intended change within two seconds as `ok`. Use `timeout` for no change by that deadline, `miss` for a known miss, `duplicate` for multiple changes, `unintended` for another action and `unclear` when the recording cannot establish the outcome. Leave remote frames blank for every outcome except `ok`. Check pointer events separately when rapid changes could cancel each other between video frames.
+
+Example of the first three rows of a synthetic scoring file
+
+```csv
+tap,local_frames,remote_frames,outcome
+1,2,18,ok
+2,3,,timeout
+3,,,unclear
+```
+
+Run once per mode, route and build. Use the SHA of the installed build and the actual camera rate.
+
+```sh
+python3 -B scripts/qa/tap_report.py touch-lan.log --build "$(git rev-parse HEAD)" \
+  --mode touch --route lan --video touch-lan.csv --fps 240
+```
+
+Omit both video options for a probe-only diagnostic. The JSON then reports `video` as null. A count other than 100 probe records prints diagnostics and exits unsuccessfully. Preserve the failed run and investigate. Counts alone cannot prove alignment because the log has no video frame IDs. Verify the operator-supplied build, mode and route labels separately.
+
+### Interpret the timings
+
+The probe uses `CACurrentMediaTime` from the recognizer's finger-up callback to animation scheduling, mouse-down enqueue and mouse-up enqueue. Touch queues both events synchronously. Trackpad can hold the release for dragging. These hooks exclude earlier OS input delay and cannot confirm display presentation, network delivery or a successful click.
+
+Each stage reports sample count, median, nearest-rank p95 and worst in milliseconds. Cancelled records are excluded. A missing stage reduces only that stage's sample count. The video report converts frame offsets to milliseconds and summarizes observed local feedback independently of remote success. Only successful actions contribute to visible remote latency. Report the outcome counts alongside the timings. Probe errors and video errors can describe the same attempt, so keep them separate. Use the [performance standards](performance-standards.md) to compare baseline and candidate under matched conditions.
 
 ## Results to attach
 

@@ -41,6 +41,15 @@ struct SessionOptionsMenuContent: View {
                 Label("Cursor Mode", systemImage: "cursorarrow")
             }
             .pickerStyle(.menu)
+
+            Menu {
+                Toggle("Scroll Momentum", isOn: binding(\.scrollMomentum))
+                if session.controlMode == .trackpad {
+                    Toggle("Pointer Acceleration", isOn: binding(\.pointerAcceleration))
+                }
+            } label: {
+                Label("Input Settings", systemImage: "hand.draw")
+            }
         }
 
         Menu {

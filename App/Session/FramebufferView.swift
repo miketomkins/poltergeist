@@ -25,6 +25,39 @@ private final class CanvasTapRecognizer: UITapGestureRecognizer {
     }
 }
 
+/// A pan and pinch can recognize on the same event. Check finger spacing before
+/// delivering a pan sample so recognizer callback order cannot start a wheel burst.
+private final class ScrollPan: UIPanGestureRecognizer {
+    private var initialSpan: CGFloat?
+    private(set) var suppressWheel = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        if numberOfTouches == 2 { initialSpan = span }
+        if numberOfTouches > 2 { suppressWheel = true }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        if numberOfTouches == 2, let initialSpan,
+           abs(span - initialSpan) > max(6, initialSpan * 0.08) {
+            suppressWheel = true
+        }
+        super.touchesMoved(touches, with: event)
+    }
+
+    private var span: CGFloat {
+        let a = location(ofTouch: 0, in: view)
+        let b = location(ofTouch: 1, in: view)
+        return hypot(a.x - b.x, a.y - b.y)
+    }
+
+    override func reset() {
+        super.reset()
+        initialSpan = nil
+        suppressWheel = false
+    }
+}
+
 /// SwiftUI wrapper around `FramebufferCanvasView`.
 struct FramebufferView: UIViewRepresentable {
     let session: RemoteSession
@@ -72,7 +105,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private let trackpadTap = CanvasTapRecognizer()
     private let trackpadMove = UIPanGestureRecognizer()
     private let twoFingerTap = UITapGestureRecognizer()
-    private let twoFingerPan = UIPanGestureRecognizer()
+    private let twoFingerPan = ScrollPan()
     private let threeFingerPan = UIPanGestureRecognizer()
     private let pinch = UIPinchGestureRecognizer()
     private let hover = UIHoverGestureRecognizer()
@@ -84,8 +117,12 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private var pinchActive = false
     private var lastPinchCenter = CGPoint.zero
     private var scrollSuppressed = false
-    private var scrollAccumulator = CGPoint.zero
+    private var wheel = WheelScroll(pointsPerStep: 12)
+    private var hardwareWheel = WheelScroll(pointsPerStep: 12)
+    private var coast: Task<Void, Never>?
     private var scrollAnchor = CGPoint.zero
+    private var lastScrollTranslation = CGPoint.zero
+    private var lastCursorTranslation = CGPoint.zero
     private var isTouchDragging = false
     private var isIndirectDragging = false
     private var taps = TrackpadTapSequence()
@@ -96,7 +133,6 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private var pressedKeys: [UIKeyboardHIDUsage: UInt32] = [:]
     private var tappedKeys: Set<UIKeyboardHIDUsage> = []
 
-    private static let scrollStep: CGFloat = 12
     private static let dragWindow: UInt64 = 280_000_000
     private static let cursorEdgeInset: CGFloat = 24
 
@@ -150,7 +186,13 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         self.pointerInteraction = pointerInteraction
 
         session.onControlEnding = { [weak self] in self?.endInput() }
-        session.onBeforeNonPointerInput = { [weak self] in self?.finishTapUnlessDragging() }
+        session.onScrollEnding = { [weak self] in self?.cancelScroll() }
+        session.onBeforeNonPointerInput = { [weak self] in
+            self?.cancelScroll()
+            self?.finishTapUnlessDragging()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(sceneWillDeactivate(_:)),
+                                               name: UIScene.willDeactivateNotification, object: nil)
         session.onFramebufferUpdate = { [weak self] _ in
             self?.refreshImage()
         }
@@ -198,6 +240,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         }
 
         if scalingRequest.id != lastScalingRequestID {
+            cancelScroll()
             lastScalingRequestID = scalingRequest.id
             if var viewport {
                 switch scalingRequest.scaling {
@@ -232,13 +275,14 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         // Cancel in-flight gestures even if both modes reuse a recognizer.
         for recognizer in canvasRecognizers { recognizer.isEnabled = false }
         pinchActive = false
-        scrollSuppressed = false
-        scrollAccumulator = .zero
+        cancelScroll()
     }
 
     func tearDown() {
         guard !isTornDown else { return }
         endInput()
+        NotificationCenter.default.removeObserver(self, name: UIScene.willDeactivateNotification, object: nil)
+        session.onScrollEnding = nil
         session.onControlEnding = nil
         session.onBeforeNonPointerInput = nil
         isTornDown = true
@@ -263,6 +307,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { cancelScroll() }
         if window != nil, !isTornDown, canBecomeFirstResponder {
             becomeFirstResponder()
         }
@@ -270,6 +315,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     private func syncFramebufferSize(_ size: CGSize) {
         guard size.width > 0, size.height > 0 else {
+            cancelScroll()
             viewport = nil
             trackpadCursor = nil
             layoutLayers()
@@ -277,6 +323,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             return
         }
         if viewport?.framebufferSize != size {
+            cancelScroll()
             viewport = ViewportTransform(framebufferSize: size, viewSize: bounds.size)
             var cursor = TrackpadCursor(bounds: size)
             let current = session.cursorPosition
@@ -440,6 +487,9 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     // MARK: - UIGestureRecognizerDelegate
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if coast != nil || twoFingerPan.state == .changed || twoFingerPan.state == .began {
+            cancelScroll()
+        }
         lastTouchWasIndirect = touch.type == .indirectPointer
         return true
     }
@@ -463,11 +513,20 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         return viewport.framebufferPoint(forViewPoint: viewPoint)
     }
 
-    private func moveTrackpadCursor(byViewDelta delta: CGPoint) {
+    // Leave the recognizer's translation intact so UIKit retains its velocity estimate.
+    private func panDelta(_ pan: UIPanGestureRecognizer, previous: inout CGPoint) -> CGPoint {
+        let total = pan.translation(in: self)
+        defer { previous = total }
+        guard pan.state != .began else { return total }
+        return CGPoint(x: total.x - previous.x, y: total.y - previous.y)
+    }
+
+    private func moveTrackpadCursor(byViewDelta delta: CGPoint, velocity: CGPoint) {
         guard let viewport, var cursor = trackpadCursor else { return }
         let scale = displayScale(viewport)
         guard scale > 0 else { return }
-        cursor.move(by: CGSize(width: delta.x / scale, height: delta.y / scale))
+        cursor.move(byViewDelta: delta, displayScale: scale,
+                    velocity: session.pointerAcceleration ? velocity : nil)
         trackpadCursor = cursor
         session.pointerMove(to: cursor.position)
         followCursor()
@@ -506,15 +565,50 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         layoutLayers()
     }
 
-    private func emitScroll(translation: CGPoint, at point: CGPoint) {
-        scrollAccumulator.x += translation.x
-        scrollAccumulator.y += translation.y
-        let stepsX = Int(scrollAccumulator.x / Self.scrollStep)
-        let stepsY = Int(scrollAccumulator.y / Self.scrollStep)
-        guard stepsX != 0 || stepsY != 0 else { return }
-        scrollAccumulator.x -= CGFloat(stepsX) * Self.scrollStep
-        scrollAccumulator.y -= CGFloat(stepsY) * Self.scrollStep
-        session.scroll(dx: stepsX, dy: stepsY, at: point)
+    @objc private func sceneWillDeactivate(_ notification: Notification) {
+        if let scene = notification.object as? UIScene, scene === window?.windowScene { cancelScroll() }
+    }
+
+    private func cancelScroll() {
+        coast?.cancel()
+        coast = nil
+        wheel.cancel()
+        hardwareWheel.cancel()
+        scrollSuppressed = true
+    }
+
+    private func sendWheel(_ steps: WheelScroll.Steps, at point: CGPoint) {
+        guard !steps.isEmpty, !isTornDown, !session.isObserveOnly, session.state == .connected,
+              window?.windowScene?.activationState == .foregroundActive else { return }
+        session.scroll(dx: steps.dx, dy: steps.dy, at: point)
+    }
+
+    private func finishScroll(velocity: CGPoint) {
+        guard session.scrollMomentum, !scrollSuppressed, !pinchActive, !session.isObserveOnly else {
+            cancelScroll()
+            return
+        }
+        wheel.end(velocity: velocity)
+        guard wheel.isCoasting else { return }
+        coast = Task { @MainActor [weak self] in
+            var previous = CACurrentMediaTime()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                guard session.state == .connected, !session.isObserveOnly, session.controlMode == controlMode,
+                      window?.windowScene?.activationState == .foregroundActive else {
+                    cancelScroll()
+                    return
+                }
+                let now = CACurrentMediaTime()
+                sendWheel(wheel.advance(by: now - previous), at: scrollAnchor)
+                previous = now
+                if !wheel.isCoasting {
+                    coast = nil
+                    return
+                }
+            }
+        }
     }
 
     // MARK: - Touch Mode
@@ -643,9 +737,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             }
             taps.panBegan()
             finishTapUnlessDragging()
-            let translation = recognizer.translation(in: self)
-            recognizer.setTranslation(.zero, in: self)
-            moveTrackpadCursor(byViewDelta: translation)
+            moveTrackpadCursor(byViewDelta: panDelta(recognizer, previous: &lastCursorTranslation),
+                               velocity: recognizer.velocity(in: self))
         case .changed:
             if isIndirectDragging {
                 guard let point = framebufferPoint(recognizer.location(in: self)) else { return }
@@ -654,9 +747,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
                 layoutCursor()
                 return
             }
-            let translation = recognizer.translation(in: self)
-            recognizer.setTranslation(.zero, in: self)
-            moveTrackpadCursor(byViewDelta: translation)
+            moveTrackpadCursor(byViewDelta: panDelta(recognizer, previous: &lastCursorTranslation),
+                               velocity: recognizer.velocity(in: self))
         case .ended, .cancelled, .failed:
             finishTap()
             if isIndirectDragging {
@@ -735,22 +827,27 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         finishTapUnlessDragging()
         switch recognizer.state {
         case .began:
-            scrollAccumulator = .zero
-            scrollSuppressed = pinchActive
+            cancelScroll()
+            scrollSuppressed = pinchActive || recognizer.numberOfTouches != 2
+            if !scrollSuppressed && !session.isObserveOnly {
+                wheel = WheelScroll(pointsPerStep: session.scrollMomentum ? 16 : 12)
+                wheel.begin()
+            }
             if controlMode == .trackpad {
                 scrollAnchor = trackpadCursor?.position ?? session.cursorPosition
             } else {
                 scrollAnchor = framebufferPoint(recognizer.location(in: self)) ?? session.cursorPosition
             }
-            let translation = recognizer.translation(in: self)
-            recognizer.setTranslation(.zero, in: self)
-            handleTwoFingerTranslation(translation)
+            fallthrough
         case .changed:
-            let translation = recognizer.translation(in: self)
-            recognizer.setTranslation(.zero, in: self)
-            handleTwoFingerTranslation(translation)
+            if twoFingerPan.suppressWheel || recognizer.numberOfTouches != 2 {
+                cancelScroll()
+            }
+            handleTwoFingerTranslation(panDelta(recognizer, previous: &lastScrollTranslation))
+        case .ended:
+            finishScroll(velocity: recognizer.velocity(in: self))
         default:
-            scrollSuppressed = false
+            cancelScroll()
         }
     }
 
@@ -765,10 +862,11 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             return
         }
         guard !scrollSuppressed else { return }
-        emitScroll(translation: translation, at: scrollAnchor)
+        sendWheel(wheel.move(by: translation), at: scrollAnchor)
     }
 
     @objc private func handleThreeFingerPan(_ recognizer: UIPanGestureRecognizer) {
+        cancelScroll()
         finishTapUnlessDragging()
         guard recognizer.state == .began || recognizer.state == .changed else { return }
         let translation = recognizer.translation(in: self)
@@ -780,6 +878,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         finishTapUnlessDragging()
         switch recognizer.state {
         case .began:
+            cancelScroll()
             pinchActive = true
             lastPinchCenter = recognizer.location(in: self)
             recognizer.scale = 1
@@ -800,6 +899,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     @objc private func handleHover(_ recognizer: UIHoverGestureRecognizer) {
+        if coast != nil { cancelScroll() }
         finishTapUnlessDragging()
         switch recognizer.state {
         case .began, .changed:
@@ -824,14 +924,15 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         finishTapUnlessDragging()
         switch recognizer.state {
         case .began:
-            scrollAccumulator = .zero
+            cancelScroll()
+            hardwareWheel.begin()
             fallthrough
         case .changed:
             let translation = recognizer.translation(in: self)
             recognizer.setTranslation(.zero, in: self)
-            emitScroll(translation: translation, at: session.cursorPosition)
+            sendWheel(hardwareWheel.move(by: translation), at: session.cursorPosition)
         default:
-            break
+            hardwareWheel.cancel()
         }
     }
 
@@ -961,6 +1062,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private func handleKeyDown(_ key: UIKey) -> Bool {
         guard !session.isObserveOnly, !isTornDown, let keysym = Self.keysym(for: key) else { return false }
         finishTapUnlessDragging()
+        cancelScroll()
         let usage = key.keyCode
         if pressedKeys[usage] != nil {
             return true

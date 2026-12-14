@@ -23,6 +23,59 @@ final class Target: NSView {
     }
 }
 
+/// Static synthetic desktop. Count only events delivered inside this view.
+final class InputTarget: NSView {
+    var hits = 0
+    var misses = 0
+    var vertical: CGFloat = 0
+    var horizontal: CGFloat = 0
+    var peak: CGFloat = 0
+    var events = 0
+    let goal: CGFloat = 12
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    var target: CGRect {
+        let x = bounds.width * (hits.isMultiple(of: 2) ? 0.1 : 0.9)
+        let y = bounds.height * [0.5, 0.35, 0.65, 0.5][hits % 4]
+        return CGRect(x: x - 16, y: y - 16, width: 32, height: 32)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if target.contains(convert(event.locationInWindow, from: nil)) {
+            hits += 1
+        } else {
+            misses += 1
+        }
+        needsDisplay = true
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        events += 1
+        vertical += event.deltaY
+        horizontal += event.deltaX
+        peak = max(peak, abs(vertical))
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor(calibratedWhite: 0.1, alpha: 1).setFill()
+        bounds.fill()
+        NSColor.systemMint.setFill()
+        target.fill()
+        let lines = [
+            "Alternate targets      Hits  \(hits)      Misses  \(misses)",
+            String(format: "Scroll to ±12     Y %+.1f     X %+.1f", Double(vertical), Double(horizontal)),
+            String(format: "Peak overshoot %.1f     Events %d", Double(max(0, peak - goal)), events)
+        ]
+        for (i, line) in lines.enumerated() {
+            (line as NSString).draw(at: CGPoint(x: 20, y: bounds.height - 34 - CGFloat(i) * 25),
+                                    withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .medium),
+                                                     .foregroundColor: NSColor.white])
+        }
+    }
+}
+
 @MainActor
 final class Fixture: NSObject {
     let target = Target()
@@ -47,10 +100,15 @@ final class Fixture: NSObject {
                                               width: width, height: height),
                           styleMask: .borderless, backing: .buffered, defer: false)
         super.init()
-        window.contentView = target
+        if mode == "input" {
+            window.setFrame(area, display: false)
+            window.contentView = InputTarget(frame: CGRect(origin: .zero, size: area.size))
+        } else {
+            window.contentView = target
+        }
         window.hasShadow = false
         window.orderFrontRegardless()
-        if mode != "tap" {
+        if mode == "drag" || mode == "small" {
             let display = target.displayLink(target: self, selector: #selector(step(_:)))
             link = display
             display.add(to: .main, forMode: .common)
@@ -77,8 +135,8 @@ final class Fixture: NSObject {
 }
 
 guard CommandLine.arguments.count == 2, let mode = CommandLine.arguments.last,
-      ["drag", "small", "tap"].contains(mode) else {
-    print("Usage: motion_fixture drag|small|tap")
+      ["drag", "small", "tap", "input"].contains(mode) else {
+    print("Usage: motion_fixture drag|small|tap|input")
     exit(2)
 }
 MainActor.assumeIsolated {
