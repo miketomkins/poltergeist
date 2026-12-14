@@ -63,9 +63,12 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
-        # No ITSAppUsesNonExemptEncryption: since 0.9 the SSH terminal encrypts session
-        # traffic with its own crypto (Citadel / swift-crypto), so export compliance is
-        # answered in App Store Connect rather than declared here (#52).
+        # Export compliance (#52, #88): the SSH terminal encrypts sessions with standard
+        # algorithms (Citadel / swift-crypto), no proprietary crypto, and the app is not
+        # distributed in France. App Store Connect records that answer as "no non-exempt
+        # encryption", so it is declared here to match. Revisit if the crypto changes or
+        # the app is offered in France.
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: "Poltergeist uses the local network to find Macs that have Screen Sharing turned on and to connect to them."
         NSBonjourServices:
           - _rfb._tcp

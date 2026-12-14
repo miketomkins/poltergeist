@@ -18,6 +18,7 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 - Check motion measurements against negotiated dimensions, including dual 4K ([#66](https://github.com/miketomkins/poltergeist/issues/66)).
 - Give immediate tap feedback and send mouse-down on recognition. Trackpad mode retains the 280 ms release window for tap-then-drag ([#67](https://github.com/miketomkins/poltergeist/issues/67)).
 - Add opt-in synthetic motion and tap measurements for development ([#66](https://github.com/miketomkins/poltergeist/issues/66), [#68](https://github.com/miketomkins/poltergeist/issues/68)).
+- Declare the export-compliance answer again (standard encryption only, not distributed in France), so new TestFlight builds no longer wait as "Missing Compliance" ([#88](https://github.com/miketomkins/poltergeist/issues/88)).
 
 ## [0.9.1] - 2026-12-07
 
