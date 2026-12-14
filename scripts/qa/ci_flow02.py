@@ -8,6 +8,7 @@ real editor, connects, then checks from the fake server's RFB event log that:
   * malformed library recovery restores a legacy entry without overwriting the original;
   * cancelling the transport notice makes no server contact;
   * a None-only server is refused by default and marked after explicit opt-in (#28);
+  * selecting the right display requests its pixels and taps land on the right screen;
   * Tab on the modifier ring sends exactly Tab down, Tab up;
   * Command then Tab sends Command down, Tab down, Tab up, Command up;
   * taps on the ring never reach the Mac as pointer events;
@@ -183,7 +184,7 @@ def start_fake_server():
     RFB_LOG.unlink(missing_ok=True)
     out = open(RESULTS / "fake-rfb.log", "w")
     proc = subprocess.Popen([sys.executable, str(ROOT / "scripts" / "qa" / "fake_rfb.py"),
-                             str(PORT), str(RFB_LOG)], stdout=out, stderr=subprocess.STDOUT)
+                             str(PORT), str(RFB_LOG), "--dual"], stdout=out, stderr=subprocess.STDOUT)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         try:
@@ -421,6 +422,21 @@ def drive():
     if any(e["event"] == "closed" for e in rfb_events()):
         raise Fail("the app closed the RFB connection right after connecting")
 
+    # Use the actual menu. No launch overrides or synthetic shortcuts in the app.
+    centre, points = idle_ring_points(["ring.options"])
+    burst(centre, [points["ring.options"]])
+    axe("tap", "--label", "Displays", "--wait-timeout", "15")
+    axe("tap", "--label", "Display 2", "--wait-timeout", "15")
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if any(e["event"] == "raw" and e["x"] == 720 and e["width"] == 720 for e in rfb_events()):
+            break
+        time.sleep(0.25)
+    else:
+        raise Fail("server did not deliver the selected display")
+    screenshot("display-2")
+    _last_touch = time.monotonic()
+
     # Open the modifier ring.
     centre, points = idle_ring_points(["ring.modifiers"])
     burst(centre, [points["ring.modifiers"]])
@@ -454,6 +470,13 @@ def check_log():
                      (True, "0xffeb"), (True, "0xff09"), (False, "0xff09"), (False, "0xffeb")]
     if keys != expected_keys:
         raise Fail(f"keysym order mismatch:\n  expected {expected_keys}\n  got      {keys}")
+    requests = [e for e in events if e["event"] == "request"]
+    for incremental in (False, True):
+        if not any(e["incremental"] == incremental and
+                   (e["x"], e["y"], e["width"], e["height"]) == (720, 0, 720, 900) for e in requests):
+            raise Fail("missing snapshot or incremental request for display 2")
+    if any(not (720 <= e["x"] < 1440 and 0 <= e["y"] < 900) for e in pointers):
+        raise Fail("canvas tap landed outside display 2")
     masks = [e["mask"] for e in pointers]
     if masks != [1, 0]:
         raise Fail(f"canvas tap must send exactly mask 1 then 0 (never 4); got {masks}")

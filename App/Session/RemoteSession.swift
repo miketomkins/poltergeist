@@ -63,6 +63,62 @@ final class RemoteSession {
     /// Latest scaling the user picked; `id` increments so repeats re-apply after a pinch.
     private(set) var scalingRequest = ScalingRequest(scaling: .fit, id: 0)
 
+    private(set) var displayLayout = DisplayLayout(framebufferSize: .zero)
+    private(set) var displayPreference: DisplayPreference
+    private(set) var displayRegion = CGRect.zero
+    var adaptiveResolution = false
+    var limitUpdatesToDisplay = true {
+        didSet {
+            guard oldValue != limitUpdatesToDisplay else { return }
+            applyDisplay(cursor: cursorPosition, force: true)
+        }
+    }
+    @ObservationIgnored var onDisplayPreference: ((DisplayPreference) -> Void)?
+    @ObservationIgnored private var reportedDisplays: [DisplayRegion] = []
+    @ObservationIgnored private weak var currentFramebuffer: VNCFramebuffer?
+
+    var selectedDisplay: DisplaySelection { displayLayout.resolvedSelection(displayPreference.selection) }
+    var followsCursor: Bool { selectedDisplay == .followCursor }
+
+    var previewImage: CGImage? {
+        guard let image, !displayRegion.isEmpty else { return nil }
+        return displayRegion == displayLayout.bounds ? image : image.cropping(to: displayRegion)
+    }
+
+    func selectDisplay(_ selection: DisplaySelection) {
+        displayPreference.selection = displayLayout.resolvedSelection(selection)
+        applyDisplay(cursor: cursorPosition)
+        onDisplayPreference?(displayPreference)
+    }
+
+    func setDisplayFallback(_ fallback: DisplayFallback) {
+        displayPreference = DisplayPreference(fallback: fallback)
+        rebuildLayout()
+        selectDisplay(.all)
+    }
+
+    private func rebuildLayout() {
+        displayLayout = DisplayLayout(framebufferSize: framebufferSize, reported: reportedDisplays,
+                                      fallback: displayPreference.fallback)
+    }
+
+    func followCursor(at point: CGPoint) {
+        guard followsCursor else { return }
+        applyDisplay(cursor: point)
+    }
+
+    private func applyDisplay(cursor: CGPoint, force: Bool = false) {
+        let next = displayLayout.visibleRect(for: selectedDisplay, cursor: cursor, previous: displayRegion)
+        guard force || next != displayRegion else { return }
+        displayRegion = next
+        guard state == .connected, !next.isEmpty else { return }
+        // A region of interest never changes the server desktop or its physical displays.
+        let region = (!limitUpdatesToDisplay || next == displayLayout.bounds) ? nil : VNCRegion(
+            x: UInt16(next.minX), y: UInt16(next.minY),
+            width: UInt16(next.width), height: UInt16(next.height))
+        connection?.setFramebufferUpdateRegion(region)
+    }
+
     var modifiers = ModifierState()
     var controlMode: ControlMode
     var isKeyboardVisible = false
@@ -151,6 +207,7 @@ final class RemoteSession {
     init(screen: SavedScreen, credentials: any CredentialStore,
          resolver: any HostResolving = SystemHostResolver()) {
         self.screen = screen
+        self.displayPreference = screen.displayPreference
         self.credentials = credentials
         self.resolver = resolver
         self.knownAddresses = screen.knownAddresses
@@ -211,6 +268,7 @@ final class RemoteSession {
         onFramebufferUpdate = nil
         onCursorUpdate = nil
         onAddressesVerified = nil
+        onDisplayPreference = nil
         resolutionTask?.cancel()
     }
 
@@ -433,6 +491,12 @@ final class RemoteSession {
         credentialRequest = nil
         clearAddressChange()
         dragModifiers = []
+        currentFramebuffer = nil
+        image = nil
+        displayRegion = .zero
+        framebufferSize = .zero
+        reportedDisplays = []
+        rebuildLayout()
         state = .connecting
 
         // Look the host up alongside the engine, so the answer is usually ready by the time a
@@ -499,6 +563,7 @@ final class RemoteSession {
             credentialRequest = nil
             clearAddressChange()
             state = .connected
+            applyDisplay(cursor: cursorPosition, force: true)
             persistPasswordChoice()
             enteredUsername = nil
             if !isUnauthenticated { reportVerifiedAddresses() }
@@ -611,6 +676,10 @@ final class RemoteSession {
                 cursorPosition = CGPoint(x: size.width / 2, y: size.height / 2)
             }
         }
+        currentFramebuffer = framebuffer
+        reportedDisplays = framebuffer.screens.map { DisplayRegion(id: $0.id, rect: $0.cgFrame) }
+        rebuildLayout()
+        applyDisplay(cursor: cursorPosition, force: true)
         image = Self.makeImage(from: framebuffer)
         onFramebufferUpdate?(CGRect(origin: .zero, size: size))
     }
@@ -618,12 +687,14 @@ final class RemoteSession {
     fileprivate func engineFramebufferUpdated(_ framebuffer: VNCFramebuffer, dirty: CGRect, attemptID: Int) {
         guard attemptID == self.attemptID else { return }
         let size = CGSize(width: CGFloat(framebuffer.size.width), height: CGFloat(framebuffer.size.height))
-        guard size == framebufferSize else {
+        guard framebuffer === currentFramebuffer, size == framebufferSize else {
             // A resize callback is still on its way; it will redraw everything.
             return
         }
+        // Servers can still send the entire desktop. Avoid drawing off-screen updates.
+        guard dirty.intersects(displayRegion) else { return }
         image = Self.makeImage(from: framebuffer)
-        onFramebufferUpdate?(dirty)
+        onFramebufferUpdate?(dirty.intersection(displayRegion))
     }
 
     fileprivate func engineCursorUpdated(image: CGImage?, hotspot: CGPoint, attemptID: Int) {
@@ -634,6 +705,7 @@ final class RemoteSession {
     }
 
     private func handleEngineDisconnect(error: Error?) {
+        currentFramebuffer = nil
         passwordToPersist = nil
         PerformanceProbe.stop()
         remoteClipboardText = nil
@@ -897,6 +969,7 @@ private final class EngineDelegate: NSObject, VNCConnectionDelegate {
     private let lock = NSLock()
     private var dirtyRect = CGRect.null
     private var redrawScheduled = false
+    private var pendingFramebuffer: VNCFramebuffer?
     private var lastRedraw: CFAbsoluteTime = 0
 
     /// Upper bound on redraws; each redraw hands a full frame to Core Animation.
@@ -957,6 +1030,10 @@ private final class EngineDelegate: NSObject, VNCConnectionDelegate {
                                   framebufferHeight: Int(framebuffer.size.height))
         let rect = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
         lock.lock()
+        // A layout change may replace the surface without changing its dimensions.
+        // Keep the newest buffer when a draw for the previous one is still queued.
+        if pendingFramebuffer !== framebuffer { dirtyRect = .null }
+        pendingFramebuffer = framebuffer
         dirtyRect = dirtyRect.union(rect)
         let shouldSchedule = !redrawScheduled
         redrawScheduled = true
@@ -971,13 +1048,15 @@ private final class EngineDelegate: NSObject, VNCConnectionDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self else { return }
             self.lock.lock()
+            let latest = self.pendingFramebuffer
+            self.pendingFramebuffer = nil
             let dirty = self.dirtyRect
             self.dirtyRect = .null
             self.redrawScheduled = false
             self.lastRedraw = CFAbsoluteTimeGetCurrent()
             self.lock.unlock()
             MainActor.assumeIsolated {
-                self.session?.engineFramebufferUpdated(framebuffer, dirty: dirty, attemptID: attemptID)
+                if let latest { self.session?.engineFramebufferUpdated(latest, dirty: dirty, attemptID: attemptID) }
             }
         }
     }

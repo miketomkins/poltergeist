@@ -13,6 +13,7 @@ struct SessionView: View {
     private let onClose: () -> Void
     /// Called each time the session reaches `.connected`, so the library records real connections only.
     private let onConnected: () -> Void
+    private let onDisplayPreference: (DisplayPreference) -> Void
     /// Called with the host's addresses after a successful connection (saved screens only).
     private let onAddressesVerified: ([String]) -> Void
 
@@ -38,6 +39,7 @@ struct SessionView: View {
 
     init(screen: SavedScreen, credentials: CredentialStore, canSavePassword: Bool, thumbnails: ThumbnailImages?,
          onConnected: @escaping () -> Void = {},
+         onDisplayPreference: @escaping (DisplayPreference) -> Void = { _ in },
          onAddressesVerified: @escaping ([String]) -> Void = { _ in },
          onClose: @escaping () -> Void) {
         self.screen = screen
@@ -46,6 +48,7 @@ struct SessionView: View {
         _needsNotice = State(initialValue: Self.transportNotice.requiresNotice(for: screen, saved: canSavePassword))
         self.thumbnails = thumbnails
         self.onConnected = onConnected
+        self.onDisplayPreference = onDisplayPreference
         self.onAddressesVerified = onAddressesVerified
         self.onClose = onClose
         _connectingThumbnail = State(initialValue: thumbnails?.image(for: screen.id))
@@ -306,6 +309,7 @@ struct SessionView: View {
         if session == nil {
             thumbnailCapture = thumbnails?.beginCapture(for: screen.id)
             let newSession = RemoteSession(screen: screen, credentials: credentials)
+            newSession.onDisplayPreference = onDisplayPreference
             let report = onAddressesVerified
             newSession.onAddressesVerified = { addresses in report(addresses) }
             session = newSession
@@ -342,7 +346,7 @@ struct SessionView: View {
         return {
             grace.cancel()
             toastTask?.cancel()
-            if let thumbnails, let capture, let frame = session?.image {
+            if let thumbnails, let capture, let frame = session?.previewImage {
                 thumbnails.capture(frame, for: capture)
             }
             session?.shutdown()

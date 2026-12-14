@@ -29,6 +29,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
     public var os: RemoteOS
     public var username: String
     public var groupID: UUID?
+    public var displayPreference = DisplayPreference()
     public var controlMode: ControlMode
     public var observeOnly: Bool
     public var lastConnectedAt: Date?
@@ -87,6 +88,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         let trimmed = newHost.trimmingCharacters(in: .whitespacesAndNewlines)
         let current = host.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.caseInsensitiveCompare(current) != .orderedSame {
+            displayPreference = DisplayPreference()
             knownAddresses = []
             allowsUnauthenticated = false
             sshHostKey = nil
@@ -122,7 +124,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, host, port, os, username, groupID, controlMode, observeOnly
+        case id, name, host, port, os, username, groupID, controlMode, observeOnly, displayPreference
         case lastConnectedAt, sortIndex, connectionCount, knownAddresses, clipboardSync, allowsUnauthenticated
         case screenEnabled, sshEnabled, sshPort, sshUsername, sshHostKey
     }
@@ -136,6 +138,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         os = try container.decode(RemoteOS.self, forKey: .os)
         username = try container.decode(String.self, forKey: .username)
         groupID = try container.decodeIfPresent(UUID.self, forKey: .groupID)
+        displayPreference = (try? container.decode(DisplayPreference.self, forKey: .displayPreference)) ?? DisplayPreference()
         controlMode = try container.decode(ControlMode.self, forKey: .controlMode)
         observeOnly = try container.decode(Bool.self, forKey: .observeOnly)
         lastConnectedAt = try container.decodeIfPresent(Date.self, forKey: .lastConnectedAt)

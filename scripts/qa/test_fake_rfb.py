@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Contract tests for fake_rfb chaos modes; uses only Python's standard library."""
+"""Contract tests for fake_rfb modes; uses only Python's standard library."""
 import json
 import socket
 import struct
@@ -79,8 +79,10 @@ class FakeRFBTests(unittest.TestCase):
                 self.proc.stderr.close()
         self.tmp.cleanup()
 
-    def start(self, mode=None):
+    def start(self, mode=None, dual=False):
         command = [sys.executable, str(SERVER), str(self.port), str(self.log)]
+        if dual:
+            command.append("--dual")
         if mode:
             command.append(f"--chaos={mode}")
         self.proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -117,6 +119,44 @@ class FakeRFBTests(unittest.TestCase):
         choices = [e["type"] for e in self.events("connected") if e["event"] == "security-choice"]
         self.assertEqual(choices, [1])
         client.sock.close()
+
+    def test_dual_negotiation_and_fresh_region(self):
+        self.start(dual=True)
+        client = self.client = RFBClient(self.port)
+        # No layout before the client advertises ExtendedDesktopSize.
+        client.request_frame()
+        desktop = client.read_exact(client.read_frame_prefix())
+        client.sock.sendall(struct.pack(">BxHiii", 2, 3, 0, -223, -308))
+        for x in (720, 0):
+            client.sock.sendall(struct.pack(">BBHHHH", 3, 0, x, 0, 720, 900))
+            self.assertEqual(client.read_exact(4), b"\0\0\0\1")
+            self.assertEqual(struct.unpack(">HHHHi", client.read_exact(12)), (0, 0, 1440, 900, -308))
+            self.assertEqual(client.read_exact(4), b"\2\0\0\0")
+            for screen in (1, 2):
+                self.assertEqual(struct.unpack(">IHHHHI", client.read_exact(16)),
+                                 (screen, (screen - 1) * 720, 0, 720, 900, 0))
+            self.assertEqual(client.read_exact(4), b"\0\0\0\1")
+            self.assertEqual(struct.unpack(">HHHHi", client.read_exact(12)), (x, 0, 720, 900, 0))
+            expected = b"".join(desktop[start:start + 720 * 4]
+                                for start in range(x * 4, len(desktop), 1440 * 4))
+            self.assertEqual(client.read_exact(len(expected)), expected)
+        client.sock.sendall(struct.pack(">BBHHHH", 3, 1, 0, 0, 720, 900))
+        self.assertEqual(client.read_exact(4), bytes(4))
+        events = self.events("layout")
+        requests = [(e["incremental"], e["x"], e["y"], e["width"], e["height"])
+                    for e in events if e["event"] == "request"]
+        self.assertEqual(requests, [(False, 0, 0, 1440, 900), (False, 720, 0, 720, 900),
+                                    (False, 0, 0, 720, 900), (True, 0, 0, 720, 900)])
+        self.assertEqual([e["screens"] for e in events if e["event"] == "layout"], [2, 2])
+        self.assertEqual([e["x"] for e in events if e["event"] == "raw"], [0, 720, 0])
+
+    def test_default_ignores_extended_desktop_size(self):
+        self.start()
+        client = self.client = RFBClient(self.port)
+        client.sock.sendall(struct.pack(">BxHi", 2, 1, -308))
+        client.request_frame()
+        client.read_exact(client.read_frame_prefix())
+        self.assertFalse(any(e["event"] in {"request", "layout", "raw"} for e in self.events("connected")))
 
     def test_drop_after_frame_logs_then_closes(self):
         self.start("drop-after-frame")

@@ -5,6 +5,7 @@ public extension SavedScreen {
     func duplicateSettings(sortIndex: Int) -> SavedScreen {
         var copy = self
         copy.id = UUID()
+        copy.displayPreference = DisplayPreference()
         copy.name += " Copy"
         copy.lastConnectedAt = nil
         copy.connectionCount = 0
