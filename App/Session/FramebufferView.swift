@@ -37,7 +37,8 @@ struct FramebufferView: UIViewRepresentable {
         uiView.apply(controlMode: session.controlMode, observeOnly: session.isObserveOnly,
                      keyboardVisible: session.isKeyboardVisible,
                      framebufferSize: session.framebufferSize,
-                     scalingRequest: session.scalingRequest)
+                     displayRegion: session.displayRegion, followsCursor: session.followsCursor,
+                     adaptiveResolution: session.adaptiveResolution, scalingRequest: session.scalingRequest)
     }
 
     static func dismantleUIView(_ uiView: FramebufferCanvasView, coordinator: ()) {
@@ -55,6 +56,13 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     private let cursorLayer = CALayer()
     private let indicatorLayer = CAShapeLayer()
 
+    // The viewport is local to the displayed pixels. Pointer events and the trackpad
+    // cursor always use the whole desktop's coordinates, including during a drag.
+    private var framebufferSize = CGSize.zero
+    private var displayRegion = CGRect.zero
+    private var followsCursor = false
+    private let adaptiveRenderer = AdaptiveRenderer()
+    private var adaptiveResolution = false
     private var viewport: ViewportTransform?
     private var trackpadCursor: TrackpadCursor?
     private var controlMode: ControlMode
@@ -151,8 +159,13 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
         session.onControlEnding = { [weak self] in self?.endInput() }
         session.onBeforeNonPointerInput = { [weak self] in self?.finishTapUnlessDragging() }
-        session.onFramebufferUpdate = { [weak self] _ in
-            self?.refreshImage()
+        session.onFramebufferUpdate = { [weak self] dirty in
+            guard let self, !self.isTornDown, self.window != nil else { return }
+            if self.framebufferSize != self.session.framebufferSize || self.displayRegion != self.session.displayRegion {
+                self.syncDisplay(size: self.session.framebufferSize, region: self.session.displayRegion,
+                                 followsCursor: self.session.followsCursor)
+            }
+            self.refreshImage(dirty: dirty)
         }
         session.onCursorUpdate = { [weak self] in
             self?.layoutCursor()
@@ -160,8 +173,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             self?.pointerInteraction?.invalidate()
         }
 
-        syncFramebufferSize(session.framebufferSize)
-        refreshImage()
+        adaptiveResolution = session.adaptiveResolution
+        syncDisplay(size: session.framebufferSize, region: session.displayRegion, followsCursor: session.followsCursor)
         applyModeToRecognizers()
     }
 
@@ -173,10 +186,14 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     // MARK: - SwiftUI bridge
 
     func apply(controlMode: ControlMode, observeOnly: Bool, keyboardVisible: Bool, framebufferSize: CGSize,
-               scalingRequest: ScalingRequest) {
+               displayRegion: CGRect, followsCursor: Bool, adaptiveResolution: Bool, scalingRequest: ScalingRequest) {
         guard !isTornDown else { return }
 
-        syncFramebufferSize(framebufferSize)
+        syncDisplay(size: framebufferSize, region: displayRegion, followsCursor: followsCursor)
+        if adaptiveResolution != self.adaptiveResolution {
+            self.adaptiveResolution = adaptiveResolution
+            if window != nil { refreshImage() }
+        }
 
         if controlMode != self.controlMode || observeOnly != self.observeOnly {
             endInput()
@@ -190,7 +207,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             }
             pointerInteraction?.invalidate()
             if controlMode == .trackpad, var cursor = trackpadCursor {
-                cursor.position = session.cursorPosition
+                cursor.position = initialCursorPosition
                 trackpadCursor = cursor
             }
             applyModeToRecognizers()
@@ -242,6 +259,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         session.onControlEnding = nil
         session.onBeforeNonPointerInput = nil
         isTornDown = true
+        adaptiveRenderer.reset()
+        contentLayer.contents = nil
         session.onFramebufferUpdate = nil
         session.onCursorUpdate = nil
         if isFirstResponder {
@@ -263,46 +282,73 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, !isTornDown, canBecomeFirstResponder {
-            becomeFirstResponder()
-        }
-    }
-
-    private func syncFramebufferSize(_ size: CGSize) {
-        guard size.width > 0, size.height > 0 else {
-            viewport = nil
-            trackpadCursor = nil
-            layoutLayers()
-            pointerInteraction?.invalidate()
+        guard !isTornDown else { return }
+        guard window != nil else {
+            adaptiveRenderer.reset()
+            contentLayer.contents = nil
             return
         }
-        if viewport?.framebufferSize != size {
-            viewport = ViewportTransform(framebufferSize: size, viewSize: bounds.size)
-            var cursor = TrackpadCursor(bounds: size)
-            let current = session.cursorPosition
-            if current.x < size.width, current.y < size.height, current != .zero {
-                cursor.position = current
-            }
-            trackpadCursor = cursor
-            layoutLayers()
-            pointerInteraction?.invalidate()
-        }
+        refreshImage()
+        if canBecomeFirstResponder { becomeFirstResponder() }
     }
 
-    private func refreshImage() {
-        PerformanceProbe.beginDraw()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        contentLayer.contents = session.image
-        CATransaction.commit()
-        PerformanceProbe.endDraw()
+    private var initialCursorPosition: CGPoint {
+        let point = session.cursorPosition
+        return displayRegion.contains(point) ? point : CGPoint(x: displayRegion.midX, y: displayRegion.midY)
+    }
+
+    private func syncDisplay(size: CGSize, region: CGRect, followsCursor: Bool, crossing: Bool = false) {
+        let desktop = CGRect(origin: .zero, size: size)
+        let visible = desktop.intersection(region)
+        let next = visible.isEmpty ? CGRect.zero : visible
+        guard size != framebufferSize || next != displayRegion || followsCursor != self.followsCursor else { return }
+        // Release held buttons in the old coordinate space before a manual switch.
+        // A crossing during a continuous trackpad drag must retain its button.
+        let resetInput = viewport != nil && !crossing
+        if resetInput { endInput() }
+        if size != framebufferSize { adaptiveRenderer.reset() }
+        framebufferSize = size
+        displayRegion = next
+        self.followsCursor = followsCursor
+        if next.isEmpty {
+            viewport = nil
+            trackpadCursor = nil
+        } else {
+            let previousZoom = viewport?.zoom ?? 1
+            var updated = ViewportTransform(framebufferSize: next.size, viewSize: bounds.size)
+            if crossing && previousZoom > 1 {
+                updated.zoom(by: previousZoom, around: CGPoint(x: bounds.midX, y: bounds.midY))
+            }
+            viewport = updated
+            if !crossing {
+                var cursor = TrackpadCursor(bounds: size)
+                cursor.position = initialCursorPosition
+                trackpadCursor = cursor
+            }
+        }
+        if resetInput { applyModeToRecognizers() }
+        layoutLayers()
+        pointerInteraction?.invalidate()
+    }
+
+    private func refreshImage(dirty: CGRect = .zero) {
+        adaptiveRenderer.render(session.image, dirty: dirty, enabled: adaptiveResolution, on: contentLayer) { [weak self] in
+            self?.session.image
+        }
     }
 
     private func layoutLayers() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if let viewport {
-            contentLayer.frame = viewport.displayRect
+            contentLayer.contentsRect = CGRect(x: displayRegion.minX / framebufferSize.width,
+                                               y: displayRegion.minY / framebufferSize.height,
+                                               width: displayRegion.width / framebufferSize.width,
+                                               height: displayRegion.height / framebufferSize.height)
+            if contentLayer.frame != viewport.displayRect {
+                contentLayer.frame = viewport.displayRect
+                pointerInteraction?.invalidate()
+            }
             contentLayer.isHidden = false
             // Crisp pixels once the remote screen is shown larger than 1:1.
             let scale = displayScale(viewport)
@@ -327,13 +373,14 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
         // Observe only sends no pointer events, so the position of the remote pointer is
         // unknown; the cursor pseudo encoding only tells us its shape.
-        guard let viewport, session.state == .connected, !session.isObserveOnly else {
+        let cursor = controlMode == .trackpad ? trackpadCursor?.position ?? session.cursorPosition : session.cursorPosition
+        guard let viewport, displayRegion.contains(cursor), session.state == .connected, !session.isObserveOnly else {
             cursorLayer.isHidden = true
             indicatorLayer.isHidden = true
             return
         }
 
-        let viewPoint = viewport.viewPoint(forFramebufferPoint: session.cursorPosition)
+        let viewPoint = viewport.viewPoint(forFramebufferPoint: localPoint(cursor))
 
         if let image = session.cursorImage {
             // Keep small cursors legible when the whole remote screen is scaled down.
@@ -458,9 +505,22 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     // MARK: - Coordinate helpers
 
-    private func framebufferPoint(_ viewPoint: CGPoint) -> CGPoint? {
-        guard let viewport else { return nil }
-        return viewport.framebufferPoint(forViewPoint: viewPoint)
+    private func localPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x - displayRegion.minX, y: point.y - displayRegion.minY)
+    }
+
+    private func constrainedPoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: min(max(point.x, displayRegion.minX), displayRegion.maxX - 1),
+                y: min(max(point.y, displayRegion.minY), displayRegion.maxY - 1))
+    }
+
+    private func framebufferPoint(_ viewPoint: CGPoint, dragging: Bool = false) -> CGPoint? {
+        guard let viewport, !viewport.displayRect.isEmpty,
+              dragging || viewport.displayRect.contains(viewPoint) else { return nil }
+        let point = viewport.framebufferPoint(forViewPoint: viewPoint)
+        // Offset first, then clamp. Adding a large display origin can round nextDown
+        // back up to the first pixel on the neighboring display.
+        return constrainedPoint(CGPoint(x: point.x + displayRegion.minX, y: point.y + displayRegion.minY))
     }
 
     private func moveTrackpadCursor(byViewDelta delta: CGPoint) {
@@ -468,13 +528,28 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         let scale = displayScale(viewport)
         guard scale > 0 else { return }
         cursor.move(by: CGSize(width: delta.x / scale, height: delta.y / scale))
+        if followsCursor {
+            followDisplay(at: cursor.position)
+        } else if !displayRegion.contains(cursor.position) {
+            cursor.position = constrainedPoint(cursor.position)
+        }
         trackpadCursor = cursor
         session.pointerMove(to: cursor.position)
         followCursor()
         layoutCursor()
     }
 
+    private func followDisplay(at point: CGPoint) {
+        // The initial cursor can be in a gap, with no previously selected monitor.
+        // In that case the whole desktop stays visible until a monitor is reached.
+        guard followsCursor, displayRegion.size == framebufferSize || !displayRegion.contains(point) else { return }
+        session.followCursor(at: point)
+        syncDisplay(size: framebufferSize, region: session.displayRegion, followsCursor: session.followsCursor,
+                    crossing: true)
+    }
+
     private func setCursorAbsolute(_ framebufferPoint: CGPoint) {
+        if !isTouchDragging && !isIndirectDragging { followDisplay(at: framebufferPoint) }
         if var cursor = trackpadCursor {
             cursor.position = framebufferPoint
             trackpadCursor = cursor
@@ -483,8 +558,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
 
     /// While zoomed in, pans the view so the cursor stays visible.
     private func followCursor() {
-        guard var viewport, viewport.zoom > 1 else { return }
-        let point = viewport.viewPoint(forFramebufferPoint: session.cursorPosition)
+        guard var viewport, viewport.zoom > 1, displayRegion.contains(session.cursorPosition) else { return }
+        let point = viewport.viewPoint(forFramebufferPoint: localPoint(session.cursorPosition))
         let visible = bounds.insetBy(dx: Self.cursorEdgeInset, dy: Self.cursorEdgeInset)
         guard visible.width > 0, visible.height > 0 else { return }
         var dx: CGFloat = 0
@@ -507,6 +582,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     }
 
     private func emitScroll(translation: CGPoint, at point: CGPoint) {
+        guard displayRegion.contains(point) else { return }
         scrollAccumulator.x += translation.x
         scrollAccumulator.y += translation.y
         let stepsX = Int(scrollAccumulator.x / Self.scrollStep)
@@ -522,7 +598,11 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
     // Send each recognized tap once. The remote desktop applies its own
     // double-click interval, just as it does for an attached mouse.
     @objc private func handleTouchTap(_ recognizer: UITapGestureRecognizer) {
-        guard recognizer.state == .ended, let point = framebufferPoint(recognizer.location(in: self)) else { return }
+        guard recognizer.state == .ended else { return }
+        guard let point = framebufferPoint(recognizer.location(in: self)) else {
+            PerformanceProbe.cancelTap()
+            return
+        }
         setCursorAbsolute(point)
         if !lastTouchWasIndirect { acknowledgeTap(at: point) }
         session.click(at: point)
@@ -537,7 +617,7 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         guard let viewport else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        feedback.position = viewport.viewPoint(forFramebufferPoint: point)
+        feedback.position = viewport.viewPoint(forFramebufferPoint: localPoint(point))
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1
         fade.toValue = 0
@@ -566,20 +646,21 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         case .began:
             let translation = recognizer.translation(in: self)
             let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
-            guard let startPoint = framebufferPoint(start), let current = framebufferPoint(location) else { return }
+            guard let startPoint = framebufferPoint(start),
+                  let current = framebufferPoint(location, dragging: true) else { return }
             isTouchDragging = true
             setCursorAbsolute(startPoint)
             session.pointerDown(.left, at: startPoint)
             session.pointerMove(to: current)
             setCursorAbsolute(current)
         case .changed:
-            guard let current = framebufferPoint(location) else { return }
+            guard isTouchDragging, let current = framebufferPoint(location, dragging: true) else { return }
             setCursorAbsolute(current)
             session.pointerMove(to: current)
         case .ended, .cancelled, .failed:
             guard isTouchDragging else { return }
             isTouchDragging = false
-            let current = framebufferPoint(location) ?? session.cursorPosition
+            let current = framebufferPoint(location, dragging: true) ?? session.cursorPosition
             setCursorAbsolute(current)
             session.pointerUp(.left, at: current)
         default:
@@ -601,7 +682,10 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             layoutCursor()
             return
         }
-        let position = trackpadCursor?.position ?? session.cursorPosition
+        guard let position = trackpadCursor?.position, displayRegion.contains(position) else {
+            PerformanceProbe.cancelTap()
+            return
+        }
         releaseTask?.cancel()
         releaseTask = nil
         switch taps.tapped() {
@@ -648,12 +732,14 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             moveTrackpadCursor(byViewDelta: translation)
         case .changed:
             if isIndirectDragging {
-                guard let point = framebufferPoint(recognizer.location(in: self)) else { return }
+                guard let point = framebufferPoint(recognizer.location(in: self), dragging: true) else { return }
                 setCursorAbsolute(point)
                 session.pointerMove(to: point)
                 layoutCursor()
                 return
             }
+            // An indirect drag that started in a letterbox never pressed a button.
+            guard !lastTouchWasIndirect else { return }
             let translation = recognizer.translation(in: self)
             recognizer.setTranslation(.zero, in: self)
             moveTrackpadCursor(byViewDelta: translation)
@@ -721,7 +807,8 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         guard recognizer.state == .ended else { return }
         let point: CGPoint
         if controlMode == .trackpad {
-            point = trackpadCursor?.position ?? session.cursorPosition
+            guard let cursor = trackpadCursor?.position, displayRegion.contains(cursor) else { return }
+            point = cursor
         } else {
             guard let location = framebufferPoint(recognizer.location(in: self)) else { return }
             point = location
@@ -740,7 +827,11 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
             if controlMode == .trackpad {
                 scrollAnchor = trackpadCursor?.position ?? session.cursorPosition
             } else {
-                scrollAnchor = framebufferPoint(recognizer.location(in: self)) ?? session.cursorPosition
+                if let anchor = framebufferPoint(recognizer.location(in: self)) {
+                    scrollAnchor = anchor
+                } else {
+                    scrollSuppressed = true
+                }
             }
             let translation = recognizer.translation(in: self)
             recognizer.setTranslation(.zero, in: self)
@@ -829,13 +920,22 @@ final class FramebufferCanvasView: UIView, UIKeyInput, UIGestureRecognizerDelega
         case .changed:
             let translation = recognizer.translation(in: self)
             recognizer.setTranslation(.zero, in: self)
-            emitScroll(translation: translation, at: session.cursorPosition)
+            guard let point = framebufferPoint(recognizer.location(in: self)) else { return }
+            setCursorAbsolute(point)
+            emitScroll(translation: translation, at: point)
+            layoutCursor()
         default:
             break
         }
     }
 
     // MARK: - UIPointerInteractionDelegate
+
+    func pointerInteraction(_ interaction: UIPointerInteraction, regionFor request: UIPointerRegionRequest,
+                            defaultRegion: UIPointerRegion) -> UIPointerRegion? {
+        guard let viewport, viewport.displayRect.contains(request.location) else { return nil }
+        return UIPointerRegion(rect: viewport.displayRect.intersection(bounds), identifier: nil)
+    }
 
     func pointerInteraction(_ interaction: UIPointerInteraction, styleFor region: UIPointerRegion) -> UIPointerStyle? {
         // The remote cursor is drawn instead of the local pointer, but only when the server

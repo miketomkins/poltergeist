@@ -44,6 +44,57 @@ struct SessionOptionsMenuContent: View {
         }
 
         Menu {
+            Button {
+                onAction()
+                session.selectDisplay(.all)
+            } label: {
+                Label("All Displays", systemImage: session.selectedDisplay == .all ? "checkmark" : "rectangle.on.rectangle")
+            }
+            ForEach(Array(session.displayLayout.regions.enumerated()), id: \.element.id) { index, region in
+                let choice = session.displayLayout.selection(for: region)
+                Button {
+                    onAction()
+                    session.selectDisplay(choice)
+                } label: {
+                    Label(displayTitle(index), systemImage: session.selectedDisplay == choice ? "checkmark" : "display")
+                }
+            }
+            if !session.displayLayout.regions.isEmpty {
+                Button {
+                    onAction()
+                    session.selectDisplay(.followCursor)
+                } label: {
+                    Label("Follow Trackpad Cursor", systemImage: session.followsCursor ? "checkmark" : "cursorarrow")
+                }
+                .disabled(session.controlMode != .trackpad || session.isObserveOnly)
+            }
+            if session.displayLayout.isManual || session.displayLayout.regions.isEmpty {
+                Menu {
+                    ForEach(DisplayFallback.allCases, id: \.self) { layout in
+                        Button {
+                            onAction()
+                            session.setDisplayFallback(layout)
+                        } label: {
+                            Label(layout.title, systemImage: session.displayPreference.fallback == layout ? "checkmark" : layout.icon)
+                        }
+                    }
+                } label: {
+                    Label("Split Desktop", systemImage: "rectangle.split.2x1")
+                }
+            }
+            Divider()
+            if !session.displayLayout.regions.isEmpty {
+                Toggle("Request Selected Area Only", isOn: binding(\.limitUpdatesToDisplay))
+            }
+            Toggle(isOn: binding(\.adaptiveResolution)) {
+                Label("Adaptive Resolution", systemImage: "speedometer")
+                Text("Reduce detail locally during motion")
+            }
+        } label: {
+            Label("Displays", systemImage: "display.2")
+        }
+
+        Menu {
             ForEach(SessionScaling.allCases, id: \.self) { scaling in
                 Button {
                     onAction()
@@ -80,6 +131,15 @@ struct SessionOptionsMenuContent: View {
         } label: {
             Label("Close Connection", systemImage: "xmark.circle")
         }
+    }
+
+    private func displayTitle(_ index: Int) -> String {
+        if session.displayLayout.isManual {
+            return session.displayPreference.fallback == .stacked
+                ? (index == 0 ? "Top Half" : "Bottom Half")
+                : (index == 0 ? "Left Half" : "Right Half")
+        }
+        return "Display \(index + 1)"
     }
 
     private var interactionBinding: Binding<Bool> {
@@ -162,6 +222,24 @@ extension ToolbarKey {
         case .pageDown: return "Page Down"
         case .forwardDelete: return "Forward Delete"
         default: return label
+        }
+    }
+}
+
+private extension DisplayFallback {
+    var title: String {
+        switch self {
+        case .none: "No Split"
+        case .sideBySide: "Left and Right"
+        case .stacked: "Top and Bottom"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .none: "rectangle"
+        case .sideBySide: "rectangle.split.2x1"
+        case .stacked: "rectangle.split.1x2"
         }
     }
 }

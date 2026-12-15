@@ -237,6 +237,9 @@ struct LibraryView: View {
                         store.markConnected(screenID: screen.id)
                     }
                 },
+                onDisplayPreference: { preference in
+                    if isInLibrary(screen) { store.recordDisplay(preference, for: screen) }
+                },
                 onAddressesVerified: { addresses in
                     if isInLibrary(screen) {
                         store.recordAddresses(addresses, for: screen.id)

@@ -71,6 +71,7 @@ public final class LibraryStore {
                     snapshot.previewKeys = keys
                 }
                 snapshot.screens[index] = screen
+                if changedDestination { snapshot.screens[index].displayPreference = DisplayPreference() }
             } else {
                 snapshot.screens.append(screen)
             }
@@ -109,6 +110,15 @@ public final class LibraryStore {
                 snapshot.screens[index].groupID = nil
             }
         }
+    }
+
+    /// Update only this preference. An old session must never restore a deleted or edited computer.
+    public func recordDisplay(_ preference: DisplayPreference, for original: SavedScreen) {
+        guard let index = screens.firstIndex(where: { $0.id == original.id }),
+              screens[index].hasSameHost(as: original), screens[index].port == original.port,
+              screens[index].username == original.username, screens[index].screenEnabled,
+              screens[index].displayPreference != preference else { return }
+        commit { $0.screens[index].displayPreference = preference }
     }
 
     public func markConnected(screenID: UUID, at date: Date = Date()) {
