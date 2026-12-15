@@ -4,6 +4,10 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+TestFlight build 0.10.0, build 202612150153 (internal testing only). Ships [#104](https://github.com/miketomkins/poltergeist/pull/104); the 0.10.0 input trials in [#102](https://github.com/miketomkins/poltergeist/pull/102) are not included.
+
 ### Added
 - Choose a display, follow the trackpad cursor or split a combined desktop into equal halves. Saved computers remember the view. Request only the selected area where supported ([#42](https://github.com/miketomkins/poltergeist/issues/42)).
 - Try optional local Adaptive Resolution during sustained motion. The Mac keeps its display settings and the app restores full detail at rest ([#72](https://github.com/miketomkins/poltergeist/issues/72)).
