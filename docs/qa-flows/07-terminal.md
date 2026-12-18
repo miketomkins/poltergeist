@@ -27,7 +27,19 @@ Every check below reads `$D/ssh.jsonl` (one JSON object per line: `listening`, `
 14. Changed key: close the terminal, stop the server and restart it with `--host-key $D/keyB`. Tap `screen.qa-linux`. **Check:** "This Computer's Key Changed" (Close only), and the log has no `auth` line.
 15. Edit `QA Linux`: tap `action.forget-trusted-key`, save. Tap the card. **Check:** the trust alert shows keyB's fingerprint; Trust connects.
 16. Wrong password: restart the server with `--host-key $D/keyB --password changed`. Tap the card. **Check:** the sign-in sheet says the username or password was not accepted; the log has `auth ok:false`. Enable Save Password, then enter `changed` and press Return. **Check:** `auth ok:true`. Close and reopen: it connects without asking (the new password was saved).
-17. A Mac with both: edit a screen, turn `toggle.terminal` on. **Check:** `field.screen-port`, `field.ssh-port` and `field.ssh-username` are all shown; after saving the card has a small terminal badge and its menu shows **Connect** and **Open Terminal**.
+17. A Mac with both: edit a screen, turn `toggle.terminal` on. **Check:** `field.screen-port`, `field.ssh-port` and `field.ssh-username` (now in the Terminal Sign-In group) are all shown; after saving the card has a small terminal badge and its menu shows **Connect** and **Open Terminal**.
+
+### SSH key sign-in (#94)
+
+Needs a signed build and a key imported with [flow 13](13-ssh-keys.md) (`QA Key`, from `$D/id_ed25519`). Restart the server keys-only with that key authorized: `fake_ssh.py 2222 $D/ssh.jsonl --host-key $D/keyB --keys-only --authorized-keys $D/id_ed25519.pub`.
+
+18. Edit `QA Linux`. **Check:** `picker.sign-in-with` reads Password (entries saved before 0.11 load this way). Choose **SSH Key**. **Check:** `picker.key` reads "Choose…", `keys.editor.error` asks for a key and `sheet.confirm` is disabled. Choose `QA Key`. **Check:** `keys.fingerprint` matches `ssh-keygen -lf $D/id_ed25519.pub`; save is enabled. Save.
+19. Tap `screen.qa-linux`. **Check:** connected; every new `auth` line has `method:"publickey"`, `ok:true` and the key's fingerprint, and none has `method:"password"`.
+20. Restart the server with `--authorized-keys` pointing at an empty file. Tap the card. **Check:** "Key Not Accepted" (no sign-in sheet), and the log has `publickey ok:false` with no `password` line after it.
+21. The Mac from step 17: choose SSH Key → `QA Key` there too. Open SSH Keys → `QA Key`. **Check:** `keys.used-by` lists both computers.
+22. Delete `QA Key`. **Check:** the confirmation names both computers. Tap `screen.qa-linux`. **Check:** "SSH Key Missing" with no `connected` line in the log. Edit `QA Linux`. **Check:** `keys.editor.error` says the chosen key is no longer saved and `sheet.confirm` is disabled. Choose Password and save. **Check:** the password flow from step 12 works again.
+23. Re-import `id_ed25519` (flow 13 step 7). **Check:** the Mac from step 21 shows `QA Key` again without being edited.
+24. Repeat steps 18 and 22 with VoiceOver on (picker values and the error are read) and at the largest accessibility text size (the fingerprint wraps; nothing truncates).
 
 **PASS** when every check holds. Stop the server afterwards.
 

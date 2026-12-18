@@ -5,8 +5,9 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 ## [Unreleased]
 
 ### Added
-- Sign in to SSH servers with an Ed25519 key. Each connection offers exactly one method, a rejected key never falls back to a password, and the server key is still checked first. Per-computer selection follows in [#94](https://github.com/miketomkins/poltergeist/issues/94) ([#92](https://github.com/miketomkins/poltergeist/issues/92)).
+- Sign in to SSH servers with an Ed25519 key. Each connection offers exactly one method, a rejected key never falls back to a password, and the server key is still checked first. ([#92](https://github.com/miketomkins/poltergeist/issues/92)).
 - Import OpenSSH Ed25519 keys from Files, including passphrase-protected ones, under Library ⋯ → SSH Keys. Private keys stay in this device's Keychain; the library keeps names and public keys. Inspect the fingerprint, share the public key, rename and delete. Wrong passphrases, unsupported files, duplicates and failed saves leave existing keys untouched ([#93](https://github.com/miketomkins/poltergeist/issues/93)).
+- Choose Password or SSH Key for each computer's Terminal under Edit Computer › Terminal Sign-In. Screen keeps its password. Older computers stay on Password. One key can serve several computers, and its detail page lists them. A deleted key blocks the connection and the editor's Save with an explanation instead of falling back to a password; importing it again restores every computer that used it ([#94](https://github.com/miketomkins/poltergeist/issues/94)).
 
 ## [0.10.0] - 2026-12-14
 

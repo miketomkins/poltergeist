@@ -17,6 +17,16 @@ struct HostKeyChange: Identifiable, Equatable {
     let fingerprint: String
 }
 
+/// How the terminal signs in to a computer, resolved from its saved choice (#94).
+enum TerminalLogin {
+    case password
+    case key(SSHPrivateKey, name: String)
+    /// The chosen key is no longer saved; `fingerprint` identifies it for the message.
+    case missing(fingerprint: String)
+    /// The key is saved but the Keychain couldn't be read (for example, locked).
+    case unreadable
+}
+
 /// Drives one terminal: host key trust, sign-in, the live SSH shell, and its end.
 /// Everything here runs on the main actor; SSH callbacks hop over before touching state.
 @MainActor
@@ -39,6 +49,9 @@ final class TerminalSession {
     /// The entry as last saved here (trusted key, username), so later steps see updates.
     private(set) var screen: SavedScreen
     private let credentials: CredentialStore
+    private let resolveLogin: (SavedScreen) -> TerminalLogin
+    /// Name of the key the current attempt signs in with; nil for a password.
+    private var keyName: String?
     private var terminal: SSHTerminal?
     private var attempt = 0
     private var pendingPassword: String?
@@ -53,9 +66,11 @@ final class TerminalSession {
     /// Called each time the shell starts, so the library records real connections only.
     var onConnected: (() -> Void)?
 
-    init(screen: SavedScreen, credentials: CredentialStore) {
+    init(screen: SavedScreen, credentials: CredentialStore,
+         resolveLogin: @escaping (SavedScreen) -> TerminalLogin = { _ in .password }) {
         self.screen = screen
         self.credentials = credentials
+        self.resolveLogin = resolveLogin
     }
 
     var isConnected: Bool { state == .connected }
@@ -71,9 +86,37 @@ final class TerminalSession {
         trustRequest = nil
         keyChange = nil
         credentialRequest = nil
+        keyName = nil
         let username = pendingPassword == nil ? screen.effectiveSSHUsername : (pendingUsername ?? screen.effectiveSSHUsername)
+        let login = resolveLogin(screen)
+        switch login {
+        case .missing(let fingerprint):
+            // Never fall back to a password: the user chose a key for this computer.
+            end(title: "SSH Key Missing",
+                message: "The key chosen for \(screen.name) (\(fingerprint)) is no longer saved on this device. Import it again, or choose another key or Password in Edit Computer. Nothing was sent.",
+                reconnectable: false)
+            return
+        case .unreadable:
+            end(title: "SSH Key Unavailable",
+                message: "The key couldn't be read from the Keychain. Unlock your device and try again. Nothing was sent.",
+                reconnectable: true)
+            return
+        case .password, .key:
+            break
+        }
         if screen.sshHostKey == nil {
-            open(username: username, password: "", attempt: attempt)
+            // Learn the host key first. Validation fails before any sign-in is attempted.
+            open(username: username, login: .password(""), attempt: attempt)
+            return
+        }
+        if case .key(let key, let name) = login {
+            guard !username.isEmpty else {
+                end(title: "Username Needed",
+                    message: "Add the SSH username for \(screen.name) in Edit Computer.", reconnectable: false)
+                return
+            }
+            keyName = name
+            open(username: username, login: .key(key), attempt: attempt)
             return
         }
         do {
@@ -82,7 +125,7 @@ final class TerminalSession {
                 askForCredentials(error: nil)
                 return
             }
-            open(username: username, password: password, attempt: attempt)
+            open(username: username, login: .password(password), attempt: attempt)
         } catch {
             askForCredentials(error: "Could not read the Keychain. Enter a password to sign in once or cancel and retry.")
         }
@@ -157,14 +200,14 @@ final class TerminalSession {
 
     // MARK: Private
 
-    private func open(username: String, password: String, attempt: Int) {
+    private func open(username: String, login: SSHLogin, attempt: Int) {
         let target = SSHTarget(host: screen.host, port: screen.sshPort, username: username)
         let trusted = screen.sshHostKey
         let (columns, rows) = size
         Task { @MainActor [weak self] in
             do {
                 let terminal = try await SSHTerminal.open(
-                    target: target, login: .password(password), trustedHostKey: trusted,
+                    target: target, login: login, trustedHostKey: trusted,
                     columns: columns, rows: rows,
                     onOutput: { [weak self] bytes in
                         Task { @MainActor [weak self] in
@@ -181,7 +224,7 @@ final class TerminalSession {
                     terminal.close()
                     return
                 }
-                self.connected(terminal, username: username, password: password)
+                self.connected(terminal, username: username, login: login)
             } catch {
                 guard let self, self.attempt == attempt else { return }
                 self.failed(error)
@@ -189,9 +232,9 @@ final class TerminalSession {
         }
     }
 
-    private func connected(_ terminal: SSHTerminal, username: String, password: String) {
+    private func connected(_ terminal: SSHTerminal, username: String, login: SSHLogin) {
         self.terminal = terminal
-        if savePendingPassword, pendingPassword != nil {
+        if savePendingPassword, pendingPassword != nil, case .password(let password) = login {
             rememberLogin(username: username, password: password)
         }
         pendingPassword = nil
@@ -219,7 +262,14 @@ final class TerminalSession {
         case .authenticationFailed:
             pendingPassword = nil
             savePendingPassword = false
-            askForCredentials(error: "The username or password was not accepted. If this \(noun) only allows SSH keys, password sign-in won't work yet.")
+            if let keyName {
+                // Key sign-in never turns into a password prompt.
+                end(title: "Key Not Accepted",
+                    message: "\(screen.name) didn't accept the key \u{201C}\(keyName)\u{201D} for \(screen.effectiveSSHUsername). Add its public key to ~/.ssh/authorized_keys on the \(noun), or choose Password in Edit Computer.",
+                    reconnectable: true)
+            } else {
+                askForCredentials(error: "The username or password was not accepted. If this \(noun) only allows SSH keys, choose SSH Key in Edit Computer.")
+            }
         case .connectionFailed(let message):
             end(title: "Connection Failed", message: message, reconnectable: true)
         case nil:
