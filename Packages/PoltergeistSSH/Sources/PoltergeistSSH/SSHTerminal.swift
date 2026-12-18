@@ -24,9 +24,10 @@ public enum SSHTerminalError: Error, Equatable, Sendable {
     case hostKeyNotTrusted(presentedKey: String)
     /// The server's key differs from the trusted one.
     case hostKeyChanged(presentedKey: String)
-    /// The server rejected the username or password. A keys-only server ends up here too:
-    /// Citadel asks the authentication delegate once, so the server's list of accepted
-    /// methods (sent after the first attempt) never reaches it.
+    /// The server rejected the username with the one method offered (password or key). A
+    /// server that doesn't accept that method ends up here too: Citadel asks the
+    /// authentication delegate once, so the server's list of accepted methods (sent after
+    /// the first attempt) never reaches it. Nothing else is tried.
     case authenticationFailed
     /// Network or protocol failure, with a short description.
     case connectionFailed(String)
@@ -58,11 +59,12 @@ public final class SSHTerminal: @unchecked Sendable {
         self.input = input
     }
 
-    /// Connects, checks the host key against `trustedHostKey`, signs in with the password,
-    /// and starts a login shell on an `xterm-256color` pseudo-terminal of the given size.
+    /// Connects, checks the host key against `trustedHostKey`, signs in with `login` (and
+    /// nothing else), and starts a login shell on an `xterm-256color` pseudo-terminal of the
+    /// given size.
     public static func open(
         target: SSHTarget,
-        password: String,
+        login: SSHLogin,
         trustedHostKey: String?,
         columns: Int,
         rows: Int,
@@ -71,19 +73,19 @@ public final class SSHTerminal: @unchecked Sendable {
         onClose: @escaping @Sendable (Error?) -> Void
     ) async throws -> SSHTerminal {
         let validator = PinningHostKeyValidator(trusted: trustedHostKey)
-        let password = PasswordAuthentication(username: target.username, password: password)
+        let authentication = SingleMethodAuthentication(username: target.username, login: login)
         let client: SSHClient
         do {
             client = try await SSHClient.connect(
                 host: target.host,
                 port: target.port,
-                authenticationMethod: .custom(password),
+                authenticationMethod: .custom(authentication),
                 hostKeyValidator: .custom(validator),
                 reconnect: .never,
                 connectTimeout: connectTimeout
             )
         } catch {
-            throw classify(error, validator: validator, password: password)
+            throw classify(error, validator: validator, authentication: authentication)
         }
         guard let hostKey = validator.acceptedKey else {
             try? await client.close()
@@ -202,11 +204,11 @@ public final class SSHTerminal: @unchecked Sendable {
     // MARK: Errors
 
     static func classify(_ error: Error, validator: PinningHostKeyValidator,
-                         password: PasswordAuthentication) -> SSHTerminalError {
+                         authentication: SingleMethodAuthentication) -> SSHTerminalError {
         if let rejected = validator.rejection {
             return rejected
         }
-        if password.attempted {
+        if authentication.attempted {
             return .authenticationFailed
         }
         if let known = error as? SSHTerminalError {
@@ -298,17 +300,18 @@ final class PinningHostKeyValidator: NIOSSHClientServerAuthenticationDelegate, @
     }
 }
 
-/// Offers the password once and records that it did, so a failure after it is reported as a
-/// rejected login rather than a network error.
-final class PasswordAuthentication: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
+/// Offers the one chosen method (password or key) once and records that it did, so a
+/// failure after it is reported as a rejected login rather than a network error. Never
+/// offers a second method: a rejected key does not fall back to a password.
+final class SingleMethodAuthentication: NIOSSHClientUserAuthenticationDelegate, @unchecked Sendable {
     private let username: String
-    private let password: String
+    private let login: SSHLogin
     private let lock = NSLock()
     private var _attempted = false
 
-    init(username: String, password: String) {
+    init(username: String, login: SSHLogin) {
         self.username = username
-        self.password = password
+        self.login = login
     }
 
     var attempted: Bool { lock.withLock { _attempted } }
@@ -317,21 +320,26 @@ final class PasswordAuthentication: NIOSSHClientUserAuthenticationDelegate, @unc
         availableMethods: NIOSSHAvailableUserAuthenticationMethods,
         nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
     ) {
-        lock.lock()
-        let alreadyTried = _attempted
-        let offered = availableMethods.contains(.password)
-        if offered && !alreadyTried { _attempted = true }
-        lock.unlock()
-
-        guard offered, !alreadyTried else {
+        let alreadyTried: Bool = lock.withLock {
+            defer { _attempted = true }
+            return _attempted
+        }
+        let offer: NIOSSHUserAuthenticationOffer.Offer
+        let method: NIOSSHAvailableUserAuthenticationMethods
+        switch login {
+        case .password(let password):
+            offer = .password(.init(password: password))
+            method = .password
+        case .key(let key):
+            offer = .privateKey(.init(privateKey: key.nioKey))
+            method = .publicKey
+        }
+        guard !alreadyTried, availableMethods.contains(method) else {
             // Nothing else to offer: the connection fails with an authentication error.
             nextChallengePromise.succeed(nil)
             return
         }
         nextChallengePromise.succeed(NIOSSHUserAuthenticationOffer(
-            username: username,
-            serviceName: "",
-            offer: .password(.init(password: password))
-        ))
+            username: username, serviceName: "", offer: offer))
     }
 }
