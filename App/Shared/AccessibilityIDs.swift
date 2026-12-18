@@ -16,9 +16,18 @@ enum AXID {
         static let newScreen = "library.new-screen"
         static let groupsMenu = "library.groups"
         static let displayMenu = "library.display"
+        static let sshKeys = "library.ssh-keys"
         static func screen(_ name: String) -> String { "screen.\(slug(name))" }
         static func nearby(_ name: String) -> String { "nearby.\(slug(name))" }
         static func saveNearby(_ name: String) -> String { "nearby.\(slug(name)).save" }
+    }
+
+    enum Keys {
+        static let importFile = "keys.import"
+        static let importError = "keys.import.error"
+        static let fingerprint = "keys.fingerprint"
+        static let sharePublicKey = "keys.share-public-key"
+        static func key(_ name: String) -> String { "keys.key.\(slug(name))" }
     }
 
     enum Sheet {

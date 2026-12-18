@@ -33,6 +33,7 @@ enum GroupPrompt: Identifiable {
 struct LibraryView: View {
     let store: LibraryStore
     let credentials: CredentialStore
+    let sshKeys: SSHKeyMaterialStore
 
     @State private var browser = BonjourBrowser()
     @State private var editor: EditorTarget?
@@ -44,13 +45,15 @@ struct LibraryView: View {
     @State private var groupName = ""
     @State private var groupToDelete: ScreenGroup?
     @State private var showsSetupHelp = false
+    @State private var showsSSHKeys = false
     @State private var thumbnailImages: ThumbnailImages
     @AppStorage(LibraryLayout.storageKey) private var layoutRaw = LibraryLayout.grid.rawValue
     @AppStorage(LibrarySortOrder.storageKey) private var sortRaw = LibrarySortOrder.custom.rawValue
 
-    init(store: LibraryStore, credentials: CredentialStore) {
+    init(store: LibraryStore, credentials: CredentialStore, sshKeys: SSHKeyMaterialStore) {
         self.store = store
         self.credentials = credentials
+        self.sshKeys = sshKeys
         _thumbnailImages = State(initialValue: ThumbnailImages(library: store))
     }
 
@@ -225,6 +228,9 @@ struct LibraryView: View {
         }
         .sheet(isPresented: $showsSetupHelp) {
             ScreenSharingHelpView()
+        }
+        .sheet(isPresented: $showsSSHKeys) {
+            SSHKeysView(store: store, keys: sshKeys)
         }
         .fullScreenCover(item: $sessionScreen) { screen in
             SessionView(
@@ -485,6 +491,14 @@ struct LibraryView: View {
                 }
             }
             .pickerStyle(.inline)
+            Section {
+                Button {
+                    showsSSHKeys = true
+                } label: {
+                    Label("SSH Keys", systemImage: "key.horizontal")
+                }
+                .accessibilityIdentifier(AXID.Library.sshKeys)
+            }
         } label: {
             Label("View Options", systemImage: "ellipsis")
         }

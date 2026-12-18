@@ -11,6 +11,8 @@ public final class LibraryStore {
 
     public private(set) var screens: [SavedScreen] = []
     public private(set) var groups: [ScreenGroup] = []
+    /// Saved SSH identities (public data only; private keys are in the Keychain).
+    public private(set) var sshKeys: [SSHKeyRecord] = []
     public private(set) var loadFailure: LoadFailure?
     public private(set) var saveFailed = false
 
@@ -27,6 +29,8 @@ public final class LibraryStore {
         // Older libraries use screen IDs for JPEG names. Rotate only on destination
         // edits, in the same atomic write as the edit, before cleaning up old files.
         var previewKeys: [UUID: UUID]?
+        // Added in 0.11. Optional so older libraries decode unchanged.
+        var sshKeys: [SSHKeyRecord]?
     }
 
     public init(fileURL: URL? = nil, thumbnails: ThumbnailStore? = nil,
@@ -91,6 +95,26 @@ public final class LibraryStore {
         }) else { return false }
         thumbnails.delete(for: key)
         return true
+    }
+
+    @discardableResult
+    func upsert(_ record: SSHKeyRecord) -> Bool {
+        commit { snapshot in
+            var keys = snapshot.sshKeys ?? []
+            if let index = keys.firstIndex(where: { $0.id == record.id }) {
+                keys[index] = record
+            } else {
+                keys.append(record)
+            }
+            snapshot.sshKeys = keys
+        }
+    }
+
+    func deleteRecord(sshKeyID: UUID) -> Bool {
+        commit { snapshot in
+            snapshot.sshKeys?.removeAll { $0.id == sshKeyID }
+            if snapshot.sshKeys?.isEmpty == true { snapshot.sshKeys = nil }
+        }
     }
 
     public func upsert(_ group: ScreenGroup) {
@@ -169,13 +193,15 @@ public final class LibraryStore {
             guard ids.count == snapshot.screens.count,
                   ids.isSuperset(of: keys.keys), ids.isDisjoint(with: keys.values),
                   Set(keys.values).count == keys.count,
-                  Set(snapshot.groups.map(\.id)).count == snapshot.groups.count else {
+                  Set(snapshot.groups.map(\.id)).count == snapshot.groups.count,
+                  Set((snapshot.sshKeys ?? []).map(\.id)).count == (snapshot.sshKeys ?? []).count else {
                 loadFailure = .malformed
                 return
             }
             previewKeys = snapshot.previewKeys ?? [:]
             screens = snapshot.screens
             groups = snapshot.groups
+            sshKeys = snapshot.sshKeys ?? []
             loadFailure = nil
         } catch {
             // Leave the original and any backup from earlier versions untouched.
@@ -192,7 +218,9 @@ public final class LibraryStore {
     @discardableResult
     private func commit(_ change: (inout Snapshot) -> Void) -> Bool {
         guard loadFailure == nil else { return false }
-        var snapshot = Snapshot(screens: screens, groups: groups, previewKeys: previewKeys.isEmpty ? nil : previewKeys)
+        var snapshot = Snapshot(screens: screens, groups: groups,
+                                previewKeys: previewKeys.isEmpty ? nil : previewKeys,
+                                sshKeys: sshKeys.isEmpty ? nil : sshKeys)
         change(&snapshot)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
@@ -205,6 +233,7 @@ public final class LibraryStore {
             previewKeys = snapshot.previewKeys ?? [:]
             screens = snapshot.screens
             groups = snapshot.groups
+            sshKeys = snapshot.sshKeys ?? []
             saveFailed = false
             return true
         } catch {

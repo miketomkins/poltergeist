@@ -72,6 +72,13 @@ public struct SSHPrivateKey: Sendable {
         }
     }
 
+    /// What an OpenSSH private key file is, read without decrypting it: its algorithm
+    /// ("ssh-ed25519") and whether it needs a passphrase. Throws `SSHKeyError.invalidFormat`.
+    public static func inspect(openSSH text: String) throws -> (keyType: String, isEncrypted: Bool) {
+        let header = try OpenSSHKeyHeader(text)
+        return (header.keyType, header.isEncrypted)
+    }
+
     init(key: Curve25519.Signing.PrivateKey) {
         self.key = key
         self.publicKey = String(openSSHPublicKey: NIOSSHPrivateKey(ed25519Key: key).publicKey)

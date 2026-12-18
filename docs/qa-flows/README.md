@@ -85,7 +85,8 @@ PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
 
 | Area | ID |
 |---|---|
-| Library toolbar | `library.new-screen`, `library.groups`, `library.display` |
+| Library toolbar | `library.new-screen`, `library.groups`, `library.display`, `library.ssh-keys` (in the display menu) |
+| SSH keys | `keys.import`, `action.import-from-files` (empty state), `keys.key.<name-slug>`, `keys.import.error`, `keys.fingerprint`, `keys.share-public-key`, `action.delete-key` |
 | Empty library | `action.add-screen`, `action.how-to-turn-on-screen-sharing` |
 | Saved screen (card or row) | `screen.<name-slug>` (for example `screen.fake-mac`) |
 | Nearby Mac | `nearby.<name-slug>`, `nearby.<name-slug>.save` |
@@ -121,3 +122,4 @@ On first opening a saved Screen each launch, verify the host and port in the tra
 9. [09-app-switcher.md](09-app-switcher.md) covers app previews, login focus and returning to an active session.
 10. [10-thumbnail-exit.md](10-thumbnail-exit.md) checks exit latency and stale preview handling.
 12. [12-displays.md](12-displays.md) checks regional updates, pointer mapping, saved monitor choices and adaptive rendering.
+13. [13-ssh-keys.md](13-ssh-keys.md): import an Ed25519 key from Files (wrong passphrase, unsupported and duplicate files, cancellation), fingerprint, share the public key, relaunch, rename and delete (needs a signed build).
