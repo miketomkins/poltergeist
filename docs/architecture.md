@@ -6,7 +6,7 @@ The app runs on iOS and iPadOS 17 or later. A saved computer can offer Screen Sh
 
 1. [LibraryView](../App/Library/LibraryView.swift) combines saved computers with local Screen Sharing services from [BonjourBrowser](../App/Discovery/BonjourBrowser.swift). A Nearby connection may be temporary. A terminal-only card opens SSH directly.
 2. [SessionView](../App/Session/SessionView.swift) presents Screen Sharing. [RemoteSession](../App/Session/RemoteSession.swift) bridges RoyalVNCKit callbacks to the main actor and tracks connection attempts. [FramebufferView](../App/Session/FramebufferView.swift) handles UIKit input and display layers. High-frequency image changes bypass SwiftUI observation.
-3. [TerminalSession](../App/Terminal/TerminalSession.swift) handles SSH trust prompts, login and reconnect. [PoltergeistSSH](../Packages/PoltergeistSSH/Sources/PoltergeistSSH/SSHTerminal.swift) wraps Citadel. [TerminalHostView](../App/Terminal/TerminalHostView.swift) integrates SwiftTerm.
+3. [TerminalSession](../App/Terminal/TerminalSession.swift) handles SSH trust prompts, login and reconnect. [PoltergeistSSH](../Packages/PoltergeistSSH/Sources/PoltergeistSSH/SSHTerminal.swift) wraps Citadel. Each connection offers exactly one sign-in method, a password or an Ed25519 [key](../Packages/PoltergeistSSH/Sources/PoltergeistSSH/SSHKey.swift), only after the server key is trusted. A rejected key never falls back to a password. [TerminalHostView](../App/Terminal/TerminalHostView.swift) integrates SwiftTerm.
 4. Both flows record successful connections in the library. A background grace period permits short interruptions. A new SSH connection opens a new shell.
 
 ## State and privacy

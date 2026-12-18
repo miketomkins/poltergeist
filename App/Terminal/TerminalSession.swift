@@ -164,7 +164,7 @@ final class TerminalSession {
         Task { @MainActor [weak self] in
             do {
                 let terminal = try await SSHTerminal.open(
-                    target: target, password: password, trustedHostKey: trusted,
+                    target: target, login: .password(password), trustedHostKey: trusted,
                     columns: columns, rows: rows,
                     onOutput: { [weak self] bytes in
                         Task { @MainActor [weak self] in

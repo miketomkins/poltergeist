@@ -1,11 +1,14 @@
 import XCTest
 import Foundation
+import PoltergeistCore
 @testable import PoltergeistSSH
 
 /// Runs against scripts/qa/fake_ssh.py. Skipped unless the server is up:
 ///   PG_FAKE_SSH_PORT       port of a normal server (user qa / password ghost)
 ///   PG_FAKE_SSH_LOG        its JSON-lines log
 ///   PG_FAKE_SSH_KEYS_PORT  optional: port of a second server started with --keys-only
+///   PG_FAKE_SSH_KEYS_LOG, PG_FAKE_SSH_AUTHORIZED_KEYS  optional: that server's log and the
+///                          --authorized-keys file it reads; enable the key sign-in tests
 final class SSHTerminalLiveTests: XCTestCase {
     private var port: Int!
     private var logPath: String!
@@ -34,13 +37,13 @@ final class SSHTerminalLiveTests: XCTestCase {
         return try XCTUnwrap(listening?["host_key"] as? String)
     }
 
-    private func open(password: String = "ghost", trusted: String?,
+    private func open(password: String = "ghost", login: SSHLogin? = nil, trusted: String?,
                       output: OutputBox = OutputBox(), closed: CloseBox = CloseBox(),
                       columns: Int = 80, rows: Int = 24, port: Int? = nil) async throws -> SSHTerminal {
         var target = self.target
         if let port { target.port = port }
         return try await SSHTerminal.open(
-            target: target, password: password, trustedHostKey: trusted,
+            target: target, login: login ?? .password(password), trustedHostKey: trusted,
             columns: columns, rows: rows,
             onOutput: { output.append($0) },
             onClose: { closed.set($0) })
@@ -143,6 +146,112 @@ final class SSHTerminalLiveTests: XCTestCase {
         } catch let error as SSHTerminalError {
             XCTAssertEqual(error, .authenticationFailed)
         }
+    }
+
+    // MARK: Key sign-in (#92)
+
+    private struct KeysServer {
+        var port: Int
+        var log: String
+        var authorizedKeys: String
+
+        func events() throws -> [[String: Any]] {
+            let text = try String(contentsOfFile: log, encoding: .utf8)
+            return text.split(separator: "\n").compactMap {
+                try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+            }
+        }
+
+        func hostKey() throws -> String {
+            let listening = try events().last { $0["event"] as? String == "listening" }
+            return try XCTUnwrap(listening?["host_key"] as? String)
+        }
+
+        func authorize(_ key: SSHPrivateKey) throws {
+            let line = Data((key.publicKey + " synthetic\n").utf8)
+            if let handle = FileHandle(forWritingAtPath: authorizedKeys) {
+                defer { try? handle.close() }
+                try handle.seekToEnd()
+                try handle.write(contentsOf: line)
+            } else {
+                try line.write(to: URL(fileURLWithPath: authorizedKeys))
+            }
+        }
+
+        func authEvents(after count: Int) throws -> [[String: Any]] {
+            try events().dropFirst(count).filter { $0["event"] as? String == "auth" }
+        }
+    }
+
+    private func keysServer() throws -> KeysServer {
+        let env = ProcessInfo.processInfo.environment
+        guard let text = env["PG_FAKE_SSH_KEYS_PORT"], let port = Int(text),
+              let log = env["PG_FAKE_SSH_KEYS_LOG"],
+              let authorized = env["PG_FAKE_SSH_AUTHORIZED_KEYS"] else {
+            throw XCTSkip("set PG_FAKE_SSH_KEYS_PORT, PG_FAKE_SSH_KEYS_LOG and PG_FAKE_SSH_AUTHORIZED_KEYS")
+        }
+        return KeysServer(port: port, log: log, authorizedKeys: authorized)
+    }
+
+    func testAuthorizedKeySignsInWithoutAnyPassword() async throws {
+        let server = try keysServer()
+        let key = SSHPrivateKey.generateEd25519()
+        try server.authorize(key)
+        let before = try server.events().count
+        let output = OutputBox()
+        let closed = CloseBox()
+        let terminal = try await open(login: .key(key), trusted: try server.hostKey(),
+                                      output: output, closed: closed, port: server.port)
+        try await output.waitFor("qa@fake ~ % ")
+        terminal.close()
+        try await closed.waitUntilClosed()
+
+        let auth = try server.authEvents(after: before)
+        XCTAssertFalse(auth.isEmpty)
+        XCTAssertTrue(auth.allSatisfy { $0["method"] as? String == "publickey" }, "\(auth)")
+        XCTAssertEqual(auth.last?["ok"] as? Bool, true)
+        XCTAssertEqual(auth.last?["key_type"] as? String, "ssh-ed25519")
+        let fingerprint = try XCTUnwrap(OpenSSHPublicKey(key.publicKey)).sha256Fingerprint
+        XCTAssertEqual(auth.last?["fingerprint"] as? String, fingerprint)
+    }
+
+    func testRejectedKeyFailsWithoutFallingBackToAPassword() async throws {
+        let server = try keysServer()
+        let before = try server.events().count
+        do {
+            _ = try await open(login: .key(.generateEd25519()), trusted: try server.hostKey(),
+                               port: server.port)
+            XCTFail("expected the key to be refused")
+        } catch let error as SSHTerminalError {
+            XCTAssertEqual(error, .authenticationFailed)
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let auth = try server.authEvents(after: before)
+        XCTAssertFalse(auth.isEmpty)
+        XCTAssertTrue(auth.allSatisfy { $0["method"] as? String == "publickey" && $0["ok"] as? Bool == false },
+                      "a rejected key must not be followed by a password: \(auth)")
+    }
+
+    func testKeyIsNotUsedBeforeTheHostKeyIsTrusted() async throws {
+        let server = try keysServer()
+        let key = SSHPrivateKey.generateEd25519()
+        try server.authorize(key)
+        let other = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINUDgvthkMaTPeBRS1+PCa//uYPK7LLEbhALGwdEpEXk"
+        let before = try server.events().count
+        do {
+            _ = try await open(login: .key(key), trusted: nil, port: server.port)
+            XCTFail("expected the host key to need trust")
+        } catch SSHTerminalError.hostKeyNotTrusted(let presented) {
+            XCTAssertEqual(presented, try server.hostKey())
+        }
+        do {
+            _ = try await open(login: .key(key), trusted: other, port: server.port)
+            XCTFail("expected a changed key")
+        } catch SSHTerminalError.hostKeyChanged(let presented) {
+            XCTAssertEqual(presented, try server.hostKey())
+        }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertTrue(try server.authEvents(after: before).isEmpty)
     }
 
     func testRefusedPortIsAConnectionFailure() async throws {

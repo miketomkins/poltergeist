@@ -31,7 +31,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/sshvenv"
           "$RUNNER_TEMP/sshvenv/bin/pip" install --quiet paramiko==5.1.0
           "$RUNNER_TEMP/sshvenv/bin/python" -I scripts/qa/fake_ssh.py 2299 "$RUNNER_TEMP/ssh.jsonl" > "$RUNNER_TEMP/ssh.out" 2>&1 &
-          "$RUNNER_TEMP/sshvenv/bin/python" -I scripts/qa/fake_ssh.py 2298 "$RUNNER_TEMP/ssh-keys.jsonl" --keys-only > "$RUNNER_TEMP/ssh-keys.out" 2>&1 &
+          : > "$RUNNER_TEMP/authorized_keys"
+          "$RUNNER_TEMP/sshvenv/bin/python" -I scripts/qa/fake_ssh.py 2298 "$RUNNER_TEMP/ssh-keys.jsonl" --keys-only --authorized-keys "$RUNNER_TEMP/authorized_keys" > "$RUNNER_TEMP/ssh-keys.out" 2>&1 &
           for i in $(seq 1 30); do
             grep -q listening "$RUNNER_TEMP/ssh.jsonl" 2>/dev/null && grep -q listening "$RUNNER_TEMP/ssh-keys.jsonl" 2>/dev/null && exit 0
             sleep 1
@@ -42,6 +43,8 @@ jobs:
           PG_FAKE_SSH_PORT: "2299"
           PG_FAKE_SSH_LOG: ${{ runner.temp }}/ssh.jsonl
           PG_FAKE_SSH_KEYS_PORT: "2298"
+          PG_FAKE_SSH_KEYS_LOG: ${{ runner.temp }}/ssh-keys.jsonl
+          PG_FAKE_SSH_AUTHORIZED_KEYS: ${{ runner.temp }}/authorized_keys
         run: swift test --package-path Packages/PoltergeistSSH
 
   app-build:

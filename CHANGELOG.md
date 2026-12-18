@@ -4,6 +4,9 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+- Sign in to SSH servers with an Ed25519 key. Each connection offers exactly one method, a rejected key never falls back to a password, and the server key is still checked first. Key import and per-computer selection follow in [#93](https://github.com/miketomkins/poltergeist/issues/93) and [#94](https://github.com/miketomkins/poltergeist/issues/94) ([#92](https://github.com/miketomkins/poltergeist/issues/92)).
+
 ## [0.10.0] - 2026-12-14
 
 TestFlight build 0.10.0, build 202612150153 (internal testing only). Ships [#104](https://github.com/miketomkins/poltergeist/pull/104); the 0.10.0 input trials in [#102](https://github.com/miketomkins/poltergeist/pull/102) are not included.

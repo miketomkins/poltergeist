@@ -8,10 +8,14 @@ it matched), PTY size, window changes, and each chunk of bytes received as hex.
 
 Usage:
   fake_ssh.py PORT LOG [--host-key PATH] [--user NAME] [--password PW] [--keys-only]
+              [--authorized-keys PATH]
 
 --host-key PATH keeps the server's key in PATH (created on first use), so the app's trust
 prompt appears once; point it at a new path to simulate a changed key. --keys-only refuses
-passwords, as many Linux servers do.
+passwords, as many Linux servers do. --authorized-keys PATH accepts the public keys listed
+in PATH (OpenSSH "type base64 [comment]" lines, re-read on every attempt, so a test can add
+a synthetic key while the server runs); without it every key is refused. Public-key attempts
+log the key's type and fingerprint, never private material.
 
 Needs paramiko (pip install paramiko==5.1.0, or `uv run --with paramiko==5.1.0`).
 """
@@ -60,11 +64,12 @@ def fingerprint(key):
 
 
 class Server(paramiko.ServerInterface):
-    def __init__(self, log, user, password, keys_only):
+    def __init__(self, log, user, password, keys_only, authorized_keys):
         self.log = log
         self.user = user
         self.password = password
         self.keys_only = keys_only
+        self.authorized_keys = authorized_keys
         self.shell_ready = threading.Event()
 
     def get_allowed_auths(self, username):
@@ -78,9 +83,17 @@ class Server(paramiko.ServerInterface):
         self.log.write("auth", method="password", username=username, ok=ok)
         return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
+    def authorized(self):
+        if not self.authorized_keys or not os.path.exists(self.authorized_keys):
+            return set()
+        with open(self.authorized_keys) as handle:
+            return {" ".join(line.split()[:2]) for line in handle if len(line.split()) >= 2}
+
     def check_auth_publickey(self, username, key):
-        self.log.write("auth", method="publickey", username=username, ok=False)
-        return paramiko.AUTH_FAILED
+        ok = username == self.user and openssh_line(key) in self.authorized()
+        self.log.write("auth", method="publickey", username=username, ok=ok,
+                       key_type=key.get_name(), fingerprint=fingerprint(key))
+        return paramiko.AUTH_SUCCESSFUL if ok else paramiko.AUTH_FAILED
 
     def check_channel_request(self, kind, chanid):
         return paramiko.OPEN_SUCCEEDED if kind == "session" else paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
@@ -141,7 +154,7 @@ def handle(client, address, host_key, args, log):
     log.write("connected", peer=f"{address[0]}:{address[1]}")
     transport = paramiko.Transport(client)
     transport.add_server_key(host_key)
-    server = Server(log, args.user, args.password, args.keys_only)
+    server = Server(log, args.user, args.password, args.keys_only, args.authorized_keys)
     try:
         transport.start_server(server=server)
     except (paramiko.SSHException, EOFError, OSError) as error:
@@ -177,6 +190,7 @@ def main():
     parser.add_argument("--user", default="qa")
     parser.add_argument("--password", default="ghost")
     parser.add_argument("--keys-only", action="store_true")
+    parser.add_argument("--authorized-keys")
     args = parser.parse_args()
 
     log = Log(args.log)
