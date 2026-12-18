@@ -17,12 +17,17 @@ Exit when a fresh installation and an upgrade both pass the trust, privacy and d
 | Candidate | User outcome | Evidence to move on |
 | --- | --- | --- |
 | 0.10 | Taps feel immediate, scrolling stays controllable and dragging looks smoother. | Compare input latency, click accuracy and delivered frames against the baseline. Evaluate quality controls from [#14](https://github.com/miketomkins/poltergeist/issues/14) only where the server supports them. |
-| 0.11 | Open a saved screen or terminal in one action. Find or try an unfamiliar host easily. | Test first connection, search and Quick Connect with new users. Evaluate [#10](https://github.com/miketomkins/poltergeist/issues/10) before adding tabs. |
-| 0.12 | Resume work after switching apps or networks. | Restore a valid viewport, respect cancellation and repeat trust checks. Clearly identify a new SSH shell. |
+| 0.11 | Open a saved screen or terminal in one action. Find or try an unfamiliar host easily. Sign in to key-only servers with a saved SSH key. | Test first connection, search and Quick Connect with new users. Evaluate [#10](https://github.com/miketomkins/poltergeist/issues/10) before adding tabs. |
+| 0.12 | Resume work after switching apps or networks. | Restore a valid viewport, respect cancellation and repeat trust checks. Distinguish a new SSH shell from a resumed session. |
+
+### [SSH access and continuity #91](https://github.com/miketomkins/poltergeist/issues/91)
+
+- **0.11:** Verify [key-only login #92](https://github.com/miketomkins/poltergeist/issues/92) with a [passphrase-protected key imported from Files #93](https://github.com/miketomkins/poltergeist/issues/93) and [selected per computer #94](https://github.com/miketomkins/poltergeist/issues/94). Confirm password login still works after upgrade. Offer [local generation and public-key sharing #95](https://github.com/miketomkins/poltergeist/issues/95) separately.
+- **0.12:** Test [safe reconnection #96](https://github.com/miketomkins/poltergeist/issues/96) without replaying commands. Compare fresh shells with [opt-in tmux recovery #97](https://github.com/miketomkins/poltergeist/issues/97) before committing to persistence.
 
 ## Later
 
-- **0.13**. Explore SSH keys, persistent shells and optional [iCloud sync #43](https://github.com/miketomkins/poltergeist/issues/43). Review migration, conflicts, deletion and credential consent before shipping sync.
+- **0.13**. Explore [SFTP transfers #98](https://github.com/miketomkins/poltergeist/issues/98) and [Screen Sharing over SSH #99](https://github.com/miketomkins/poltergeist/issues/99). Bring the tunnel decision forward if required by [transport review #58](https://github.com/miketomkins/poltergeist/issues/58). Keep private keys out of optional [iCloud sync #43](https://github.com/miketomkins/poltergeist/issues/43). Review migration, conflicts, deletion and credential consent before shipping sync.
 - **0.14**. Expand TestFlight in stages after independent security review, device and accessibility testing, and a rehearsal of support and recovery procedures.
 - **1.0**. Decide on general availability using the [release criteria](docs/release-criteria.md). Record unresolved limitations in the release notes.
 
