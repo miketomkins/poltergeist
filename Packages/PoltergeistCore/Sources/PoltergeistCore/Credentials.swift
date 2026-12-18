@@ -88,7 +88,7 @@ protocol KeychainWriting: Sendable {
     func delete(_ query: [String: Any]) -> OSStatus
 }
 
-private struct SecurityWriter: KeychainWriting {
+struct SecurityWriter: KeychainWriting {
     func update(_ query: [String: Any], attributes: [String: Any]) -> OSStatus {
         SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
     }

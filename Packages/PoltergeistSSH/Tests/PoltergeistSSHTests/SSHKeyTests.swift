@@ -46,6 +46,10 @@ final class SSHKeyTests: XCTestCase {
     func testReadsPassphraseProtectedFileOnlyWithTheRightPassphrase() throws {
         let (file, publicLine) = try keygen("ed25519", passphrase: "synthetic pass")
         XCTAssertEqual(try OpenSSHKeyHeader(file).isEncrypted, true)
+        let info = try SSHPrivateKey.inspect(openSSH: file)
+        XCTAssertEqual(info.keyType, "ssh-ed25519")
+        XCTAssertTrue(info.isEncrypted)
+        XCTAssertFalse(try SSHPrivateKey.inspect(openSSH: try keygen("ed25519").0).isEncrypted)
         XCTAssertEqual(try SSHPrivateKey(openSSH: file, passphrase: "synthetic pass").publicKey, publicLine)
         XCTAssertThrowsError(try SSHPrivateKey(openSSH: file)) {
             XCTAssertEqual($0 as? SSHKeyError, .passphraseRequired)
