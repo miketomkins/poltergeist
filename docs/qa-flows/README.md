@@ -86,7 +86,8 @@ PG_QA_UDID=<udid> python3 scripts/qa/ci_flow02.py
 | Area | ID |
 |---|---|
 | Library toolbar | `library.new-screen`, `library.groups`, `library.display`, `library.ssh-keys` (in the display menu) |
-| SSH keys | `keys.import`, `action.import-from-files` (empty state), `keys.key.<name-slug>`, `keys.import.error`, `keys.fingerprint`, `keys.share-public-key`, `action.delete-key` |
+| SSH keys | `keys.import`, `action.import-from-files` (empty state), `keys.key.<name-slug>`, `keys.import.error`, `keys.fingerprint`, `keys.share-public-key`, `keys.used-by`, `action.delete-key` |
+| Terminal Sign-In (editor) | `picker.sign-in-with`, `picker.key`, `keys.fingerprint`, `keys.editor.error`, `action.manage-ssh-keys` |
 | Empty library | `action.add-screen`, `action.how-to-turn-on-screen-sharing` |
 | Saved screen (card or row) | `screen.<name-slug>` (for example `screen.fake-mac`) |
 | Nearby Mac | `nearby.<name-slug>`, `nearby.<name-slug>.save` |

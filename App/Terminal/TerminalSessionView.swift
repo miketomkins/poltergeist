@@ -14,12 +14,13 @@ struct TerminalSessionView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     init(screen: SavedScreen, credentials: CredentialStore,
+         resolveLogin: @escaping (SavedScreen) -> TerminalLogin,
          onUpdate: @escaping (SavedScreen) -> Bool,
          onConnected: @escaping () -> Void,
          onClose: @escaping () -> Void) {
         self.credentials = credentials
         self.onClose = onClose
-        let session = TerminalSession(screen: screen, credentials: credentials)
+        let session = TerminalSession(screen: screen, credentials: credentials, resolveLogin: resolveLogin)
         session.onUpdate = onUpdate
         session.onConnected = onConnected
         _session = State(initialValue: session)

@@ -390,17 +390,43 @@ struct SSHKeyDetailView: View {
                 Text("Add it to ~/.ssh/authorized_keys on the computer. Only the public key is shared; the private key never leaves this iPhone.")
             }
 
-            IconRowGroup {
+            let users = store.computers(using: record)
+            IconRowGroup("Used By") {
+                if users.isEmpty {
+                    Text("No computers yet. Choose this key in Edit Computer \u{203A} Terminal Sign-In.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                } else {
+                    ForEach(Array(users.enumerated()), id: \.element.id) { index, screen in
+                        if index > 0 { RowDivider() }
+                        IconRow(screen.name, systemImage: "apple.terminal") { EmptyView() }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(screen.name)
+                    }
+                }
+                RowDivider()
                 ActionRow(title: "Delete Key\u{2026}", role: .destructive) { confirmDelete = true }
             }
+            .accessibilityIdentifier(AXID.Keys.usedBy)
         }
         .confirmationDialog("Delete \u{201C}\(record.name)\u{201D}?", isPresented: $confirmDelete,
                             titleVisibility: .visible) {
             Button("Delete Key", role: .destructive) { delete(record) }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("The private key is removed from this iPhone. To use it again, import the file again.")
+            Text(deleteMessage(for: record))
         }
+    }
+
+    private func deleteMessage(for record: SSHKeyRecord) -> String {
+        let base = "The private key is removed from this device. To use it again, import the file again."
+        let names = store.computers(using: record).map(\.name)
+        guard !names.isEmpty else { return base }
+        let list = ListFormatter.localizedString(byJoining: names)
+        return "\(list) sign\(names.count == 1 ? "s" : "") in with this key. Terminal won't connect to \(names.count == 1 ? "it" : "them") until you import the key again or choose another sign-in in Edit Computer. " + base
     }
 
     /// Public key line plus the key's name as the comment. Never includes private material.

@@ -27,6 +27,8 @@ enum AXID {
         static let importError = "keys.import.error"
         static let fingerprint = "keys.fingerprint"
         static let sharePublicKey = "keys.share-public-key"
+        static let editorError = "keys.editor.error"
+        static let usedBy = "keys.used-by"
         static func key(_ name: String) -> String { "keys.key.\(slug(name))" }
     }
 

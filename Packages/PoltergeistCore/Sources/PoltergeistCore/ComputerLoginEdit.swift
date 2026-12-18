@@ -12,6 +12,8 @@ public extension SavedScreen {
         copy.sortIndex = sortIndex
         copy.knownAddresses = []
         copy.sshHostKey = nil
+        // A duplicate starts without sign-in details; the user picks the key again.
+        copy.sshIdentityKey = nil
         copy.allowsUnauthenticated = false
         copy.clipboardSync = false
         return copy

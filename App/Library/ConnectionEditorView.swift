@@ -7,6 +7,7 @@ import PoltergeistCore
 struct ConnectionEditorView: View {
     let store: LibraryStore
     let credentials: CredentialStore
+    let sshKeys: SSHKeyMaterialStore
     let draft: SavedScreen
     let isNew: Bool
 
@@ -38,9 +39,20 @@ struct ConnectionEditorView: View {
     @State private var removeSeparateSSH = false
     @State private var errorMessage: String?
 
-    init(store: LibraryStore, credentials: CredentialStore, draft: SavedScreen, isNew: Bool) {
+    /// How Terminal signs in (#94). Screen always uses the password.
+    private enum TerminalSignIn: Hashable { case password, key }
+    @State private var terminalSignIn: TerminalSignIn
+    /// The chosen key's public key. May name a key that is no longer saved.
+    @State private var keySelection: String?
+    @State private var showsSSHKeys = false
+
+    init(store: LibraryStore, credentials: CredentialStore, sshKeys: SSHKeyMaterialStore,
+         draft: SavedScreen, isNew: Bool) {
         self.store = store
         self.credentials = credentials
+        self.sshKeys = sshKeys
+        _terminalSignIn = State(initialValue: draft.sshIdentityKey == nil ? .password : .key)
+        _keySelection = State(initialValue: draft.sshIdentityKey)
         self.draft = draft
         self.isNew = isNew
         _allowsUnauthenticated = State(initialValue: draft.allowsUnauthenticated)
@@ -64,6 +76,29 @@ struct ConnectionEditorView: View {
     private var form: ComputerAccessForm {
         ComputerAccessForm(name: name, host: host, screenEnabled: screenEnabled, sshEnabled: sshEnabled,
                            screenPortText: portText, sshPortText: sshPortText)
+    }
+
+    private var selectedKey: SSHKeyRecord? {
+        keySelection.flatMap { store.sshKey(withPublicKey: $0) }
+    }
+
+    private var usesKey: Bool { sshEnabled && terminalSignIn == .key }
+
+    /// A chosen key that was deleted. Saving stays blocked: no silent switch to a password.
+    private var keyIsMissing: Bool { usesKey && keySelection != nil && selectedKey == nil }
+
+    private var effectiveSSHUsername: String {
+        let override = sshUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        if screenEnabled && !override.isEmpty { return override }
+        return username.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var keyChoiceComplete: Bool {
+        !usesKey || (selectedKey != nil && !effectiveSSHUsername.isEmpty)
+    }
+
+    private var sortedKeys: [SSHKeyRecord] {
+        store.sshKeys.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private var trimmedName: String {
@@ -152,13 +187,6 @@ struct ConnectionEditorView: View {
                 RowDivider()
                 IconTextFieldRow(title: "Password", systemImage: "key",
                                  prompt: "Ask if Required", text: $password, isSecure: true)
-                if screenEnabled && sshEnabled {
-                    RowDivider()
-                    IconTextFieldRow(title: "SSH Username", systemImage: "apple.terminal",
-                                     prompt: "Same as Above", text: $sshUsername)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
                 if hasStoredPassword && !removeStoredPassword {
                     RowDivider()
                     ActionRow(title: hasSeparateSSHPassword ? "Remove Main Password" : "Remove Saved Password",
@@ -175,6 +203,10 @@ struct ConnectionEditorView: View {
                 }
             } footer: {
                 Text(authenticationFooter)
+            }
+
+            if sshEnabled {
+                terminalSignInGroup
             }
 
             if screenEnabled {
@@ -200,6 +232,15 @@ struct ConnectionEditorView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .onAppear { loadPasswordIfNeeded() }
+        .sheet(isPresented: $showsSSHKeys) {
+            SSHKeysView(store: store, keys: sshKeys)
+        }
+        .onChange(of: store.sshKeys) { _, keys in
+            // After importing the first key, pick it so the user doesn't have to.
+            if terminalSignIn == .key, keySelection == nil, keys.count == 1 {
+                keySelection = keys[0].publicKey
+            }
+        }
         .onChange(of: host) { old, new in
             if old.trimmingCharacters(in: .whitespacesAndNewlines)
                 .caseInsensitiveCompare(new.trimmingCharacters(in: .whitespacesAndNewlines)) != .orderedSame {
@@ -231,6 +272,81 @@ struct ConnectionEditorView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(errorMessage ?? "")
+        }
+    }
+
+    private var terminalSignInGroup: some View {
+        IconRowGroup("Terminal Sign-In") {
+            if screenEnabled {
+                IconTextFieldRow(title: "SSH Username", systemImage: "apple.terminal",
+                                 prompt: "Same as Above", text: $sshUsername)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                RowDivider()
+            }
+            IconPickerRow(title: "Sign In With", systemImage: "person.badge.key",
+                          selection: $terminalSignIn.animation(),
+                          valueLabel: terminalSignIn == .key ? "SSH Key" : "Password") {
+                Text("Password").tag(TerminalSignIn.password)
+                Text("SSH Key").tag(TerminalSignIn.key)
+            }
+            if terminalSignIn == .key {
+                RowDivider()
+                IconPickerRow(title: "Key", systemImage: "key.horizontal",
+                              selection: Binding(get: { selectedKey?.publicKey },
+                                                 set: { keySelection = $0 }),
+                              valueLabel: selectedKey?.name ?? "Choose\u{2026}") {
+                    Text("Choose\u{2026}").tag(String?.none)
+                    ForEach(sortedKeys) { record in
+                        Text(record.name).tag(Optional(record.publicKey))
+                    }
+                }
+                if let selectedKey {
+                    RowDivider()
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(selectedKey.displayType)
+                        Text(selectedKey.fingerprint)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier(AXID.Keys.fingerprint)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .accessibilityElement(children: .combine)
+                }
+                RowDivider()
+                ActionRow(title: "Manage SSH Keys\u{2026}") { showsSSHKeys = true }
+            }
+        } footer: {
+            terminalSignInFooter
+        }
+    }
+
+    @ViewBuilder
+    private var terminalSignInFooter: some View {
+        if terminalSignIn == .password {
+            Text("Terminal signs in with the password above, or asks when none is saved.")
+        } else if keyIsMissing {
+            let fingerprint = keySelection.flatMap(OpenSSHPublicKey.init)?.sha256Fingerprint ?? ""
+            Text("The chosen key (\(fingerprint)) is no longer saved. Choose another key, import it again, or switch to Password.")
+                .foregroundStyle(.red)
+                .accessibilityIdentifier(AXID.Keys.editorError)
+        } else if selectedKey == nil {
+            Text(store.sshKeys.isEmpty
+                 ? "Import a key with Manage SSH Keys, then choose it here."
+                 : "Choose a key.")
+                .foregroundStyle(.red)
+                .accessibilityIdentifier(AXID.Keys.editorError)
+        } else if effectiveSSHUsername.isEmpty {
+            Text("Enter a username to sign in with a key.")
+                .foregroundStyle(.red)
+                .accessibilityIdentifier(AXID.Keys.editorError)
+        } else {
+            Text(screenEnabled
+                 ? "Terminal signs in only with this key and never tries the password. Screen keeps using the password."
+                 : "Terminal signs in only with this key and never tries a password.")
         }
     }
 
@@ -306,7 +422,7 @@ struct ConnectionEditorView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             SheetCircleButton(kind: .confirm, accessibilityTitle: "Save") { save() }
-                .disabled(!form.canSave)
+                .disabled(!form.canSave || !keyChoiceComplete)
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
@@ -340,7 +456,7 @@ struct ConnectionEditorView: View {
 
     private func save(choice: ComputerLoginEdit.Choice? = nil) {
         let form = self.form
-        guard form.canSave else { return }
+        guard form.canSave, keyChoiceComplete else { return }
 
         var screen = draft
         screen.name = trimmedName
@@ -358,6 +474,10 @@ struct ConnectionEditorView: View {
         screen.screenEnabled = screenEnabled
         screen.sshEnabled = sshEnabled
         screen.sshUsername = sshUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A hidden Terminal keeps its last choice for when it comes back.
+        if sshEnabled {
+            screen.sshIdentityKey = terminalSignIn == .key ? selectedKey?.publicKey : nil
+        }
         if forgetHostKey || screen.sshPort != draft.sshPort { screen.sshHostKey = nil }
         if screen.port != draft.port { screen.knownAddresses = [] }
 

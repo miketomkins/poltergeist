@@ -60,6 +60,11 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
     /// The host key trusted at the first terminal connection, in OpenSSH public key form
     /// ("ssh-ed25519 AAAA…"). Nil until the user trusts one. Added in 0.9.
     public var sshHostKey: String?
+    /// The SSH key Terminal signs in with, as its OpenSSH public key ("ssh-ed25519 AAAA…"),
+    /// or nil to sign in with a password. Referring to the public key (not a record ID) lets a
+    /// deleted and re-imported key work again. Screen sign-in never uses it. Added in 0.11;
+    /// older library files decode as nil, so they keep signing in with a password.
+    public var sshIdentityKey: String?
 
     /// Whether the engine should redirect the clipboard: only when sync is on and the screen
     /// is opened for control (an observe-only session sends nothing).
@@ -101,7 +106,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
                 observeOnly: Bool = false, lastConnectedAt: Date? = nil, sortIndex: Int = 0,
                 connectionCount: Int = 0, knownAddresses: [String] = [], clipboardSync: Bool = false,
                 screenEnabled: Bool = true, sshEnabled: Bool = false, sshPort: Int = 22,
-                sshUsername: String = "", sshHostKey: String? = nil) {
+                sshUsername: String = "", sshHostKey: String? = nil, sshIdentityKey: String? = nil) {
         self.id = id
         self.name = name
         self.host = host
@@ -121,12 +126,13 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         self.sshPort = sshPort
         self.sshUsername = sshUsername
         self.sshHostKey = sshHostKey
+        self.sshIdentityKey = sshIdentityKey
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, host, port, os, username, groupID, controlMode, observeOnly, displayPreference
         case lastConnectedAt, sortIndex, connectionCount, knownAddresses, clipboardSync, allowsUnauthenticated
-        case screenEnabled, sshEnabled, sshPort, sshUsername, sshHostKey
+        case screenEnabled, sshEnabled, sshPort, sshUsername, sshHostKey, sshIdentityKey
     }
 
     public init(from decoder: Decoder) throws {
@@ -152,6 +158,7 @@ public struct SavedScreen: Identifiable, Codable, Hashable, Sendable {
         sshPort = try container.decodeIfPresent(Int.self, forKey: .sshPort) ?? 22
         sshUsername = try container.decodeIfPresent(String.self, forKey: .sshUsername) ?? ""
         sshHostKey = try container.decodeIfPresent(String.self, forKey: .sshHostKey)
+        sshIdentityKey = try container.decodeIfPresent(String.self, forKey: .sshIdentityKey)
     }
 }
 

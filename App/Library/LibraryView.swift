@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import PoltergeistCore
+import PoltergeistSSH
 
 /// Something the editor sheet can be opened for.
 struct EditorTarget: Identifiable {
@@ -181,6 +182,7 @@ struct LibraryView: View {
                 TerminalSessionView(
                     screen: screen,
                     credentials: credentials,
+                    resolveLogin: { terminalLogin(for: $0) },
                     onUpdate: { updated in
                         guard isInLibrary(updated) else { return false }
                         let saved = store.upsert(updated)
@@ -222,6 +224,7 @@ struct LibraryView: View {
             ConnectionEditorView(
                 store: store,
                 credentials: credentials,
+                sshKeys: sshKeys,
                 draft: target.draft,
                 isNew: target.isNew
             )
@@ -475,6 +478,28 @@ struct LibraryView: View {
         moveMenu(for: screen)
         Button(role: .destructive) { pendingDelete = screen } label: {
             Label("Delete", systemImage: "trash")
+        }
+    }
+
+    /// Resolves a computer's terminal sign-in. Reads the private key only at connect time.
+    private func terminalLogin(for screen: SavedScreen) -> TerminalLogin {
+        let state = store.sshIdentityState(for: screen)
+        switch state {
+        case .password:
+            return .password
+        case .missing:
+            return .missing(fingerprint: state.missingFingerprint ?? "")
+        case .key(let record):
+            do {
+                guard let material = try sshKeys.material(for: record.id) else {
+                    return .missing(fingerprint: record.fingerprint)
+                }
+                return .key(try SSHPrivateKey(rawEd25519: material), name: record.name)
+            } catch KeychainError.unexpectedStatus {
+                return .unreadable
+            } catch {
+                return .missing(fingerprint: record.fingerprint)
+            }
         }
     }
 

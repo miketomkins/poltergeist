@@ -64,8 +64,37 @@ public enum SSHKeyDeleteError: Error, Equatable, Sendable {
     case librarySaveFailed
 }
 
+/// How a computer's terminal signs in, resolved against the saved keys.
+public enum SSHIdentityState: Equatable, Sendable {
+    case password
+    case key(SSHKeyRecord)
+    /// The chosen key is no longer saved. Terminal refuses to connect instead of
+    /// falling back to a password; `publicKey` is what the computer still refers to.
+    case missing(publicKey: String)
+
+    /// Fingerprint of a missing key, for messages.
+    public var missingFingerprint: String? {
+        guard case .missing(let key) = self else { return nil }
+        return OpenSSHPublicKey(key)?.sha256Fingerprint ?? key
+    }
+}
+
 @MainActor
 public extension LibraryStore {
+    func sshIdentityState(for screen: SavedScreen) -> SSHIdentityState {
+        guard let key = screen.sshIdentityKey else { return .password }
+        if let record = sshKey(withPublicKey: key) { return .key(record) }
+        return .missing(publicKey: key)
+    }
+
+    /// Saved computers whose terminal signs in with this key, by name.
+    func computers(using record: SSHKeyRecord) -> [SavedScreen] {
+        guard let wanted = record.parsedPublicKey else { return [] }
+        return screens
+            .filter { $0.sshIdentityKey.flatMap(OpenSSHPublicKey.init) == wanted }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     func sshKey(withPublicKey publicKey: String) -> SSHKeyRecord? {
         guard let wanted = OpenSSHPublicKey(publicKey) else { return nil }
         return sshKeys.first { $0.parsedPublicKey == wanted }
