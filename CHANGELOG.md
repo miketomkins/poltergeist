@@ -4,6 +4,10 @@ All notable changes to Poltergeist are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-21
+
+TestFlight build 0.11.0, build 202612211714 (internal testing only). Ships SSH key sign-in ([#92](https://github.com/miketomkins/poltergeist/issues/92)), key import ([#93](https://github.com/miketomkins/poltergeist/issues/93)) and per-computer Terminal sign-in choice ([#94](https://github.com/miketomkins/poltergeist/issues/94)).
+
 ### Added
 - Sign in to SSH servers with an Ed25519 key. Each connection offers exactly one method, a rejected key never falls back to a password, and the server key is still checked first. ([#92](https://github.com/miketomkins/poltergeist/issues/92)).
 - Import OpenSSH Ed25519 keys from Files, including passphrase-protected ones, under Library ⋯ → SSH Keys. Private keys stay in this device's Keychain; the library keeps names and public keys. Inspect the fingerprint, share the public key, rename and delete. Wrong passphrases, unsupported files, duplicates and failed saves leave existing keys untouched ([#93](https://github.com/miketomkins/poltergeist/issues/93)).
